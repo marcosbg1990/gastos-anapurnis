@@ -1,837 +1,436 @@
-'use client'
+'use client';
 
-import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabase'
-import { categorias } from '../lib/categorias'
+// ============================================================
+// SECCIÓN 1. IMPORTACIONES Y TIPOS
+// ============================================================
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { supabase } from '../lib/supabase';
+
+type Gasto = {
+  id: number;
+  Fecha: string | null;
+  Importe: number | null;
+  Categoria: string | null;
+  Subcategoria: string | null;
+  Descripcion: string | null;
+  Usuario: string | null;
+};
+type Oficial = {
+  id: number;
+  gasto_manual_id: number | null;
+  fecha_valor: string | null;
+  categoria: string | null;
+  subcategoria: string | null;
+  descripcion: string | null;
+};
+type Movimiento = Gasto & { oficiales: Oficial[]; fechaVisible: string };
+type Edicion = {
+  id: number;
+  fecha: string;
+  importe: string;
+  categoria: string;
+  subcategoria: string;
+  descripcion: string;
+  vinculado: boolean;
+};
+type Categoria = { categoria: string; orden: number | null };
+type Subcategoria = { categoria: string; subcategoria: string; orden: number | null };
+
+const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO',
+  'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+const COLORES: Record<string, string> = {
+  INGRESO: '#16a34a', FIJOS: '#4ea5ec', COMIDA: '#eab308',
+  LARA_LUCA: '#9333ea', VEHÍCULOS: '#1b52e9', OCIO: '#eb68a9',
+  UNSELECTED: '#ff1100',
+};
+
+// ============================================================
+// SECCIÓN 2. FUNCIONES AUXILIARES Y VALIDACIÓN
+// ============================================================
+function fechaValida(fecha: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return false;
+  const [y, m, d] = fecha.split('-').map(Number);
+  const valor = new Date(y, m - 1, d);
+  return valor.getFullYear() === y && valor.getMonth() === m - 1 && valor.getDate() === d;
+}
+function euros(valor: number | null): string {
+  return Number(valor ?? 0).toLocaleString('es-ES', {
+    minimumFractionDigits: 2, maximumFractionDigits: 2,
+  }) + ' €';
+}
+function fechaES(fecha: string): string {
+  if (!fechaValida(fecha)) return fecha || 'Sin fecha';
+  const [y, m, d] = fecha.split('-');
+  return `${d}/${m}/${y}`;
+}
+function importeValido(texto: string): number | null {
+  const normalizado = texto.trim().replace(',', '.');
+  if (!/^-?\d+(?:\.\d{1,2})?$/.test(normalizado)) return null;
+  const n = Number(normalizado);
+  return Number.isFinite(n) ? n : null;
+}
 
 export default function DashboardMovimientos() {
+  // ============================================================
+  // SECCIÓN 3. ESTADOS DE FILTROS, DATOS Y EDICIÓN
+  // ============================================================
+  const [mes, setMes] = useState(() => new Date().getMonth() + 1);
+  const [anio, setAnio] = useState(() => new Date().getFullYear());
+  const [categoria, setCategoria] = useState('TODAS');
+  const [subcategoria, setSubcategoria] = useState('TODAS');
+  const [orden, setOrden] = useState<'fecha' | 'importe'>('fecha');
+  const [movimientos, setMovimientos] = useState<Movimiento[]>([]);
+  const [categoriasBD, setCategoriasBD] = useState<Categoria[]>([]);
+  const [subcategoriasBD, setSubcategoriasBD] = useState<Subcategoria[]>([]);
+  const [editando, setEditando] = useState<Edicion | null>(null);
+  const [cargando, setCargando] = useState(true);
+  const [ocupado, setOcupado] = useState(false);
+  const [error, setError] = useState('');
+  const [mensaje, setMensaje] = useState('');
+  const bloqueo = useRef(false);
 
-  const [mesSeleccionado, setMesSeleccionado] =
-    useState(new Date().getMonth() + 1)
-
-  const [movimientos, setMovimientos] =
-    useState<any[]>([])
-
-  const [orden, setOrden] =
-    useState('fecha')
-
-  const [categoriaSeleccionada, setCategoriaSeleccionada] =
-    useState('TODAS')
-
-  const [movimientoEditando, setMovimientoEditando] =
-    useState<any>(null)
-
-  const meses = [
-    'ENERO',
-    'FEBRERO',
-    'MARZO',
-    'ABRIL',
-    'MAYO',
-    'JUNIO',
-    'JULIO',
-    'AGOSTO',
-    'SEPTIEMBRE',
-    'OCTUBRE',
-    'NOVIEMBRE',
-    'DICIEMBRE'
-  ]
-
+  // ============================================================
+  // SECCIÓN 4. CARGA DE CATÁLOGOS DESDE SUPABASE
+  // ============================================================
   useEffect(() => {
-    cargarMovimientos()
-  }, [mesSeleccionado])
-async function borrarMovimiento(id: number) {
-
-  const confirmar =
-    window.confirm(
-      '¿Seguro que quieres eliminar este movimiento?'
-    )
-
-  if (!confirmar) return
-
-  const { error } =
-    await supabase
-      .from('gastos')
-      .delete()
-      .eq('id', id)
-
-  if (error) {
-
-    alert(
-      'Error eliminando movimiento'
-    )
-
-    return
-  }
-
-  cargarMovimientos()
-}
-
-    async function guardarEdicion() {
-
-      const { error } =
-        await supabase
-          .from('gastos')
-          .update({
-
-            Fecha:
-              movimientoEditando.Fecha,
-
-            Importe:
-              Number(
-                movimientoEditando.Importe
-              ),
-
-            Categoria:
-              movimientoEditando.Categoria,
-
-            Subcategoria:
-              movimientoEditando.Subcategoria,
-
-            Descripcion:
-              movimientoEditando.Descripcion,
-
-            Usuario:
-              movimientoEditando.Usuario
-
-          })
-          .eq(
-            'id',
-            movimientoEditando.id
-          )
-
-      if (error) {
-
-        alert(
-          'Error guardando'
-        )
-
-        return
+    let activo = true;
+    async function cargarCatalogos() {
+      const [cats, subs] = await Promise.all([
+        supabase.from('categorias_carpetas').select('categoria,orden').eq('activa', true).order('orden'),
+        supabase.from('subcategorias_carpetas').select('categoria,subcategoria,orden').eq('activa', true).order('orden'),
+      ]);
+      if (!activo) return;
+      if (cats.error || subs.error) {
+        setError('No se ha podido cargar el catálogo de categorías.');
+        return;
       }
-
-      setMovimientoEditando(
-        null
-      )
-
-      cargarMovimientos()
+      setCategoriasBD(cats.data ?? []);
+      setSubcategoriasBD(subs.data ?? []);
     }
-  async function cargarMovimientos() {
-    const { data, error } =
-      await supabase
-        .from('gastos')
-        .select('*')
+    void cargarCatalogos();
+    return () => { activo = false; };
+  }, []);
 
-    if (error) {
-      console.error(error)
-      return
+  // ============================================================
+  // SECCIÓN 5. CARGA DE MOVIMIENTOS Y SUS VINCULACIONES
+  // Se consultan los gastos manuales y las referencias oficiales.
+  // Si falla una consulta NO se muestran estados de vínculo falsos.
+  // ============================================================
+  const cargarMovimientos = useCallback(async () => {
+    setCargando(true);
+    setError('');
+    // Se cargan todas las filas por páginas para evitar el límite de 1000.
+    async function todasLasFilas<T>(tabla: 'gastos' | 'gastos_oficiales', columnas: string): Promise<T[]> {
+      const resultado: T[] = [];
+      for (let inicio = 0; ; inicio += 500) {
+        const { data, error: fallo } = await supabase.from(tabla)
+          .select(columnas).order('id', { ascending: true }).range(inicio, inicio + 499);
+        if (fallo) throw fallo;
+        const lote = (data ?? []) as unknown as T[];
+        resultado.push(...lote);
+        if (lote.length < 500) break;
+      }
+      return resultado;
     }
+    try {
+      const [gastos, oficiales] = await Promise.all([
+        todasLasFilas<Gasto>('gastos', 'id,Fecha,Importe,Categoria,Subcategoria,Descripcion,Usuario'),
+        todasLasFilas<Oficial>('gastos_oficiales', 'id,gasto_manual_id,fecha_valor,categoria,subcategoria,descripcion'),
+      ]);
+      const mapa = new Map<number, Oficial[]>();
+      for (const oficial of oficiales) {
+        if (oficial.gasto_manual_id == null) continue;
+        mapa.set(oficial.gasto_manual_id, [...(mapa.get(oficial.gasto_manual_id) ?? []), oficial]);
+      }
+      setMovimientos(gastos.map(g => {
+        const vinculados = mapa.get(g.id) ?? [];
+        return {
+          ...g,
+          oficiales: vinculados,
+          // La fecha de valor manda en vinculados; la manual en no vinculados.
+          fechaVisible: vinculados.length ? (vinculados[0].fecha_valor ?? '') : (g.Fecha ?? ''),
+        };
+      }));
+    } catch (fallo) {
+      console.error('Error cargando movimientos', fallo);
+      setMovimientos([]);
+      setError('No se han podido cargar los movimientos y sus vínculos.');
+    } finally {
+      setCargando(false);
+    }
+  }, []);
+  useEffect(() => { void cargarMovimientos(); }, [cargarMovimientos]);
 
-    const movimientosMes =
-      (data || []).filter((mov) => {
+  // ============================================================
+  // SECCIÓN 6. FILTROS Y ORDENACIÓN
+  // ============================================================
+  const opcionesCategorias = Array.from(new Set([
+    ...categoriasBD.map(c => c.categoria),
+    ...movimientos.map(m => m.Categoria).filter((c): c is string => !!c),
+  ])).sort((a, b) => a.localeCompare(b, 'es'));
+  const opcionesSubcategorias = Array.from(new Set([
+    ...subcategoriasBD.filter(s => categoria === 'TODAS' || s.categoria === categoria).map(s => s.subcategoria),
+    ...movimientos.filter(m => categoria === 'TODAS' || m.Categoria === categoria)
+      .map(m => m.Subcategoria).filter((s): s is string => !!s),
+  ])).sort((a, b) => a.localeCompare(b, 'es'));
+  const anios = Array.from(new Set([
+    anio, new Date().getFullYear(), ...movimientos.map(m => Number(m.fechaVisible.slice(0, 4)))
+      .filter(n => Number.isInteger(n) && n > 1900),
+  ])).sort((a, b) => b - a);
+  const visibles = movimientos.filter(m => {
+    if (!fechaValida(m.fechaVisible)) return false;
+    const [y, mm] = m.fechaVisible.split('-').map(Number);
+    return y === anio && mm === mes &&
+      (categoria === 'TODAS' || m.Categoria === categoria) &&
+      (subcategoria === 'TODAS' || m.Subcategoria === subcategoria);
+  }).sort((a, b) => {
+    if (orden === 'importe') {
+      const diferencia = Math.abs(Number(b.Importe ?? 0)) - Math.abs(Number(a.Importe ?? 0));
+      if (diferencia !== 0) return diferencia;
+    }
+    return b.fechaVisible.localeCompare(a.fechaVisible) || b.id - a.id;
+  });
 
-        const fecha =
-          new Date(mov.Fecha)
-
-        return (
-          fecha.getMonth() + 1 ===
-          mesSeleccionado
-        )
-      })
-
-    setMovimientos(movimientosMes)
+  // ============================================================
+  // SECCIÓN 7. APERTURA Y VALIDACIÓN DE LA EDICIÓN
+  // ============================================================
+  function abrirEdicion(m: Movimiento) {
+    setError(''); setMensaje('');
+    if (m.oficiales.length > 1) {
+      setError('Este gasto tiene varios movimientos oficiales vinculados. Revisa la relación antes de editarlo.');
+      return;
+    }
+    setEditando({
+      id: m.id, fecha: m.fechaVisible, importe: String(m.Importe ?? ''),
+      categoria: m.Categoria ?? '', subcategoria: m.Subcategoria ?? '',
+      descripcion: m.Descripcion ?? '', vinculado: m.oficiales.length > 0,
+    });
+  }
+  function validarEdicion(e: Edicion) {
+    if (!fechaValida(e.fecha)) throw new Error('Selecciona una fecha válida.');
+    if (!categoriasBD.some(c => c.categoria === e.categoria)) throw new Error('Selecciona una categoría activa.');
+    if (!subcategoriasBD.some(s => s.categoria === e.categoria && s.subcategoria === e.subcategoria)) {
+      throw new Error('Selecciona una subcategoría activa de esa categoría.');
+    }
+    if (!e.vinculado && importeValido(e.importe) === null) throw new Error('Introduce un importe válido (máximo dos decimales).');
   }
 
-  function formatearImporte(
-    valor: number
-  ) {
-
-    return Number(valor)
-      .toLocaleString(
-        'es-ES',
-        {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2
+  // ============================================================
+  // SECCIÓN 8. GUARDADO CON REVISIÓN DE VÍNCULOS
+  // IMPORTANTE: Supabase JS no proporciona transacciones multi-tabla.
+  // Se guarda primero el oficial y después el manual. Si falla el
+  // segundo se intenta revertir el primero y se informa del riesgo.
+  // Para atomicidad garantizada hará falta una función SQL RPC.
+  // ============================================================
+  async function guardarEdicion() {
+    if (!editando || bloqueo.current) return;
+    bloqueo.current = true; setOcupado(true); setError(''); setMensaje('');
+    try {
+      validarEdicion(editando);
+      const { data: manual, error: errorManual } = await supabase.from('gastos')
+        .select('id,Fecha,Importe,Categoria,Subcategoria,Descripcion,Usuario')
+        .eq('id', editando.id).single();
+      if (errorManual || !manual) throw new Error('No se ha podido verificar el gasto.');
+      const { data: relacionados, error: errorRelacion } = await supabase.from('gastos_oficiales')
+        .select('id,gasto_manual_id,fecha_valor,categoria,subcategoria,descripcion')
+        .eq('gasto_manual_id', editando.id);
+      if (errorRelacion || !relacionados) throw new Error('No se ha podido verificar la vinculación.');
+      if (relacionados.length > 1) throw new Error('Hay varios oficiales vinculados. Edición bloqueada por seguridad.');
+      const vinculado = relacionados.length === 1;
+      if (vinculado !== editando.vinculado) throw new Error('La vinculación ha cambiado. Recarga la pantalla.');
+      if (vinculado && Number(manual.Importe) !== Number(editando.importe)) {
+        throw new Error('El importe de un gasto vinculado no puede modificarse.');
+      }
+      const datosManual: Record<string, string | number> = {
+        Fecha: editando.fecha, Categoria: editando.categoria,
+        Subcategoria: editando.subcategoria, Descripcion: editando.descripcion.trim(),
+      };
+      if (!vinculado) datosManual.Importe = importeValido(editando.importe)!;
+      if (vinculado) {
+        const original = relacionados[0] as Oficial;
+        const { data: actualizado, error: errorOficial } = await supabase.from('gastos_oficiales')
+          .update({ fecha_valor: editando.fecha, categoria: editando.categoria,
+            subcategoria: editando.subcategoria, descripcion: editando.descripcion.trim() })
+          .eq('id', original.id).eq('gasto_manual_id', editando.id).select('id');
+        if (errorOficial || actualizado?.length !== 1) throw new Error('No se ha podido actualizar el movimiento oficial.');
+        const { data: manualActualizado, error: errorGuardado } = await supabase.from('gastos')
+          .update(datosManual).eq('id', editando.id).select('id');
+        if (errorGuardado || manualActualizado?.length !== 1) {
+          const { data: revertido, error: errorReversion } = await supabase.from('gastos_oficiales')
+            .update({ fecha_valor: original.fecha_valor, categoria: original.categoria,
+              subcategoria: original.subcategoria, descripcion: original.descripcion })
+            .eq('id', original.id).select('id');
+          if (errorReversion || revertido?.length !== 1) {
+            throw new Error('Error grave: no se pudo completar ni revertir la actualización. Revisa ambas tablas en Supabase.');
+          }
+          throw new Error('No se guardó el gasto manual. Se ha revertido el cambio oficial.');
         }
-      )
-  }
-
-  function obtenerCategoriaInfo(
-    categoria: string
-  ) {
-
-    switch (categoria) {
-
-      case 'INGRESO':
-        return {
-          color: '#16a34a',
-          icono: '💰'
-        }
-
-      case 'FIJOS':
-        return {
-          color: '#4ea5ec',
-          icono: '🏠'
-        }
-
-      case 'COMIDA':
-        return {
-          color: '#ffbf0f',
-          icono: '🛒'
-        }
-
-      case 'LARA_LUCA':
-        return {
-          color: '#9333ea',
-          icono: '👶'
-        }
-
-      case 'VEHÍCULOS':
-        return {
-          color: '#1b52e9',
-          icono: '🚗'
-        }
-
-      case 'OCIO':
-        return {
-          color: '#eb68a9',
-          icono: '🎉'
-        }
-      case 'UNSELECTED':
-        return {
-          color: '#ff1100',
-          icono: '⁉️'
-        }
-
-      default:
-        return {
-          color: '#64748b',
-          icono: '📦'
-        }
+      } else {
+        const { data: actualizado, error: errorGuardado } = await supabase.from('gastos')
+          .update(datosManual).eq('id', editando.id).select('id');
+        if (errorGuardado || actualizado?.length !== 1) throw new Error('No se ha podido guardar el gasto manual.');
+      }
+      setEditando(null);
+      setMensaje('Movimiento actualizado.');
+      await cargarMovimientos();
+    } catch (fallo) {
+      setError(fallo instanceof Error ? fallo.message : 'Error al guardar.');
+    } finally {
+      bloqueo.current = false; setOcupado(false);
     }
   }
 
+  // ============================================================
+  // SECCIÓN 9. ELIMINACIÓN SOLO DE GASTOS NO VINCULADOS
+  // Se vuelve a consultar la relación justo antes del borrado.
+  // La clave foránea de Supabase añade una protección adicional.
+  // ============================================================
+  async function borrarMovimiento(m: Movimiento) {
+    if (bloqueo.current) return;
+    if (m.oficiales.length) { setError('No se puede eliminar un gasto vinculado al banco.'); return; }
+    if (!window.confirm('¿Seguro que quieres eliminar este movimiento?')) return;
+    bloqueo.current = true; setOcupado(true); setError(''); setMensaje('');
+    try {
+      const { data: relacionados, error: fallo } = await supabase.from('gastos_oficiales')
+        .select('id').eq('gasto_manual_id', m.id).limit(1);
+      if (fallo || !relacionados) throw new Error('No se ha podido comprobar la vinculación. No se elimina.');
+      if (relacionados.length) throw new Error('Este gasto ya está vinculado a un oficial y no puede eliminarse.');
+      const { data: borrado, error: falloBorrado } = await supabase.from('gastos')
+        .delete().eq('id', m.id).select('id');
+      if (falloBorrado || borrado?.length !== 1) throw new Error('No se ha podido eliminar el gasto.');
+      setMensaje('Movimiento eliminado.');
+      await cargarMovimientos();
+    } catch (fallo) {
+      setError(fallo instanceof Error ? fallo.message : 'Error al eliminar.');
+    } finally { bloqueo.current = false; setOcupado(false); }
+  }
 
-  const categoriasDisponibles = [
-    'TODAS',
-    ...Array.from(
-      new Set(
-        movimientos.map(
-          (m) => m.Categoria
-        )
-      )
-    )
-  ]
-
-  const movimientosFiltrados =
-    movimientos.filter((mov) => {
-
-      if (
-        categoriaSeleccionada === 'TODAS'
-      ) {
-        return true
-      }
-
-      return (
-        mov.Categoria ===
-        categoriaSeleccionada
-      )
-    })
-
-const movimientosOrdenados =
-  [...movimientosFiltrados]
-    .sort((a, b) => {
-
-      if (orden === 'importe') {
-
-        return (
-          Math.abs(Number(b.Importe))
-          -
-          Math.abs(Number(a.Importe))
-        )
-      }
-
-      const fechaA =
-        new Date(a.Fecha).getTime()
-
-      const fechaB =
-        new Date(b.Fecha).getTime()
-
-      // Primero fecha descendente
-      if (fechaA !== fechaB) {
-
-        return fechaB - fechaA
-
-      }
-
-      // Si la fecha es igual,
-      // ordenar por id descendente
-      return b.id - a.id
-
-    })
-
-
+  // ============================================================
+  // SECCIÓN 10. INTERFAZ DE FILTROS Y LEYENDA
+  // ============================================================
   return (
-
-    <div>
-
-    {/* MODAL EDITAR */}
-
-          {
-        movimientoEditando && (
-
-          <div
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(0,0,0,0.5)',
-
-              display: 'flex',
-
-              justifyContent: 'center',
-
-              alignItems: 'center',
-
-              zIndex: 9999
-            }}
-          >
-
-            <div
-              style={{
-                backgroundColor: 'white',
-
-                padding: '20px',
-
-                borderRadius: '20px',
-
-                width: '90%',
-
-                maxWidth: '450px'
-              }}
-            >
-
-
-
-          <h2>
-            ✏️ Editar movimiento
-          </h2>
-
-          <input
-            type="date"
-            value={movimientoEditando.Fecha}
-            onChange={(e) =>
-              setMovimientoEditando({
-                ...movimientoEditando,
-                Fecha: e.target.value
-              })
-            }
-            style={inputStyle}
-          />
-
-          <input
-            type="number"
-            step="0.01"
-            value={movimientoEditando.Importe}
-            onChange={(e) =>
-              setMovimientoEditando({
-                ...movimientoEditando,
-                Importe: e.target.value
-              })
-            }
-            style={inputStyle}
-          />
-
-          <select
-            value={movimientoEditando.Categoria}
-            onChange={(e) =>
-
-              setMovimientoEditando({
-
-                ...movimientoEditando,
-
-                Categoria:
-                  e.target.value,
-
-                Subcategoria:
-                  categorias[
-                    e.target.value
-                  ][0]
-
-              })
-
-            }
-            style={inputStyle}
-          >
-            {Object.keys(categorias)
-              .map((categoria) => (
-
-                <option
-                  key={categoria}
-                  value={categoria}
-                >
-                  {categoria}
-                </option>
-
-              ))}
+    <div style={{ maxWidth: 680, margin: '0 auto', width: '100%' }}>
+      <section style={{ background: 'white', borderRadius: 16, padding: 12, marginBottom: 12 }}>
+        <h2 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 10px' }}>📋 Movimientos</h2>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 8 }}>
+          <select aria-label="Mes" value={mes} onChange={e => setMes(Number(e.target.value))} style={selectorStyle}>
+            {MESES.map((nombre, i) => <option key={nombre} value={i + 1}>{nombre}</option>)}
           </select>
-
-          <select
-            value={
-              movimientoEditando.Subcategoria
-            }
-            onChange={(e) =>
-              setMovimientoEditando({
-
-                ...movimientoEditando,
-
-                Subcategoria:
-                  e.target.value
-
-              })
-            }
-            style={inputStyle}
-          >
-            {
-              categorias[
-                movimientoEditando.Categoria
-              ]?.map((sub) => (
-
-                <option
-                  key={sub}
-                  value={sub}
-                >
-                  {sub}
-                </option>
-
-              ))
-            }
+          <select aria-label="Año" value={anio} onChange={e => setAnio(Number(e.target.value))} style={selectorStyle}>
+            {anios.map(a => <option key={a} value={a}>{a}</option>)}
           </select>
-
-          <select
-            value={
-              movimientoEditando.Usuario
-            }
-            onChange={(e) =>
-              setMovimientoEditando({
-
-                ...movimientoEditando,
-
-                Usuario:
-                  e.target.value
-
-              })
-            }
-            style={inputStyle}
-          >
-            <option value="Marcos">
-              Marcos
-            </option>
-
-            <option value="Ana">
-              Ana
-            </option>
+          <select aria-label="Categoría" value={categoria} onChange={e => { setCategoria(e.target.value); setSubcategoria('TODAS'); }} style={selectorStyle}>
+            <option value="TODAS">TODAS las categorías</option>
+            {opcionesCategorias.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
-
-          <textarea
-            value={
-              movimientoEditando.Descripcion
-            }
-
-            onChange={(e) =>
-              setMovimientoEditando({
-
-                ...movimientoEditando,
-
-                Descripcion:
-                  e.target.value
-
-              })
-            }
-
-            rows={4}
-
-            style={inputStyle}
-          />
-
-          <div
-            style={{
-              display: 'flex',
-              gap: '10px',
-              marginTop: '10px'
-            }}
-          >
-
-            <button
-              onClick={
-                guardarEdicion
-              }
-              style={{
-                flex: 1,
-                padding: '12px',
-                background: '#2563eb',
-                color: 'white',
-                border: 'none',
-                borderRadius: '10px'
-              }}
-            >
-              💾 Guardar
-            </button>
-
-            <button
-              onClick={() =>
-                setMovimientoEditando(
-                  null
-                )
-              }
-              style={{
-                flex: 1,
-                padding: '12px',
-                background: '#64748b',
-                color: 'white',
-                border: 'none',
-                borderRadius: '10px'
-              }}
-            >
-              Cancelar
-            </button>
-
-          </div>
-
-
-
-            </div>
-
-          </div>
-
-        )
-      }
-      {/* FILTROS */}
-
-      <div
-        style={{
-          backgroundColor: 'white',
-          borderRadius: '20px',
-          padding: '15px',
-          marginBottom: '20px'
-        }}
-      >
-
-        <h2>
-          📋 Movimientos
-        </h2>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns:
-              '1fr 1fr',
-            gap: '10px'
-          }}
-        >
-
-          <select
-            value={mesSeleccionado}
-            onChange={(e) =>
-              setMesSeleccionado(
-                Number(
-                  e.target.value
-                )
-              )
-            }
-            style={selectorStyle}
-          >
-
-            {meses.map(
-              (
-                mes,
-                index
-              ) => (
-
-                <option
-                  key={mes}
-                  value={index + 1}
-                >
-                  {mes}
-                </option>
-
-              )
-            )}
-
+          <select aria-label="Subcategoría" value={subcategoria} onChange={e => setSubcategoria(e.target.value)} style={selectorStyle}>
+            <option value="TODAS">TODAS las subcategorías</option>
+            {opcionesSubcategorias.map(s => <option key={s} value={s}>{s}</option>)}
           </select>
-
-          <select
-            value={
-              categoriaSeleccionada
-            }
-            onChange={(e) =>
-              setCategoriaSeleccionada(
-                e.target.value
-              )
-            }
-            style={selectorStyle}
-          >
-
-            {categoriasDisponibles.map(
-              (
-                categoria
-              ) => (
-
-                <option
-                  key={
-                    categoria
-                  }
-                  value={
-                    categoria
-                  }
-                >
-                  {categoria}
-                </option>
-
-              )
-            )}
-
-          </select>
-
         </div>
-
-        <select
-          value={orden}
-          onChange={(e) =>
-            setOrden(
-              e.target.value
-            )
-          }
-          style={{
-            ...selectorStyle,
-            width: '100%',
-            marginTop: '10px'
-          }}
-        >
-
-          <option value="fecha">
-            Ordenar por fecha
-          </option>
-
-          <option value="importe">
-            Ordenar por importe
-          </option>
-
+        <select aria-label="Orden" value={orden} onChange={e => setOrden(e.target.value as 'fecha' | 'importe')}
+          style={{ ...selectorStyle, width: '100%', marginTop: 8 }}>
+          <option value="fecha">Fecha: más recientes primero</option>
+          <option value="importe">Importe: mayor valor absoluto primero</option>
         </select>
+        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, marginTop: 10, color: '#475569' }}>
+          <span><span style={{ color: '#16a34a' }}>●</span> Vinculado al banco</span>
+          <span><span style={{ color: '#f59e0b' }}>●</span> Sin vincular</span>
+        </div>
+        <div style={{ fontSize: 12, marginTop: 5, color: '#64748b' }}>Movimientos: {visibles.length}</div>
+      </section>
+      {error && <div role="alert" style={{ color: '#991b1b', background: '#fee2e2', padding: 10, borderRadius: 8, marginBottom: 10 }}>{error}</div>}
+      {mensaje && <div role="status" style={{ color: '#166534', background: '#dcfce7', padding: 10, borderRadius: 8, marginBottom: 10 }}>{mensaje}</div>}
+      {cargando ? <p>Cargando movimientos...</p> : visibles.length === 0 ? <p>No hay movimientos para estos filtros.</p> : null}
 
-      </div>
-
-      {/* MOVIMIENTOS */}
-
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px'
-        }}
-      >
-
-        {movimientosOrdenados.map(
-          (mov) => {
-
-            const categoriaInfo =
-              obtenerCategoriaInfo(
-                mov.Categoria
-              )
-
-            return (
-
-              <div
-                key={mov.id}
-                style={{
-                  backgroundColor:
-                    'white',
-
-                  borderLeft:
-                    `6px solid ${categoriaInfo.color}`,
-
-                  borderRadius:
-                    '18px',
-
-                  padding: '14px',
-
-                  boxShadow:
-                    '0 4px 10px rgba(0,0,0,.08)'
-                }}
-              >
-
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent:
-                      'space-between',
-                    alignItems:
-                      'center'
-                  }}
-                >
-
-                  <div>
-
-                    <div
-                      style={{
-                        fontWeight:
-                          'bold',
-                        fontSize:
-                          '18px'
-                      }}
-                    >
-                      {
-                        categoriaInfo.icono
-                      }{' '}
-                      {
-                        mov.Categoria
-                      }
-                    </div>
-
-                    <div
-                      style={{
-                        color:
-                          '#64748b',
-                        fontSize:
-                          '13px'
-                      }}
-                    >
-                      {
-                        mov.Subcategoria
-                      }
-                    </div>
-
-                  </div>
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px'
-                    }}
-                  >
-
-                    <div
-                      style={{
-                        fontWeight:
-                          'bold',
-
-                        fontSize:
-                          '24px',
-
-                        color:
-                          Number(
-                            mov.Importe
-                          ) >= 0
-                            ? '#16a34a'
-                            : '#dc2626'
-                      }}
-                    >
-                      {formatearImporte(
-                        mov.Importe
-                      )} €
-                    </div>
-
-                    <button
-                      onClick={() =>
-                        setMovimientoEditando(
-                          mov
-                        )
-                      }
-
-                      style={{
-                        border: 'none',
-                        background:
-                          'none',
-                        cursor: 'pointer',
-                        fontSize:
-                          '20px'
-                      }}
-                    >
-                      ✏️
-                    </button>
-
-                    <button
-                      onClick={() =>
-                        borrarMovimiento(
-                          mov.id
-                        )
-                      }
-
-                      style={{
-                        border: 'none',
-                        background:
-                          'none',
-                        cursor: 'pointer',
-                        fontSize:
-                          '20px'
-                      }}
-                    >
-                      🗑️
-                    </button>
-
-                  </div>
-
-                </div>
-
-                <div
-                  style={{
-                    marginTop:
-                      '10px',
-
-                    paddingTop:
-                      '8px',
-
-                    borderTop:
-                      '1px solid #e5e7eb'
-                  }}
-                >
-                  {mov.Descripcion}
-                </div>
-
-                <div
-                  style={{
-                    marginTop:
-                      '8px',
-
-                    color:
-                      '#94a3b8',
-
-                    fontSize:
-                      '12px'
-                  }}
-                >
-                  📅 {mov.Fecha}
-                </div>
-
+      {/* ========================================================
+          SECCIÓN 11. TARJETAS DE MOVIMIENTOS COMPACTAS
+          ======================================================== */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+        {visibles.map(m => (
+          <article key={m.id} style={{ background: 'white', borderLeft: `5px solid ${COLORES[m.Categoria ?? ''] ?? '#64748b'}`,
+            borderRadius: 12, padding: '9px 10px', boxShadow: '0 2px 6px rgba(0,0,0,.06)' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
+              <span title={m.oficiales.length ? 'Vinculado al banco' : 'Sin vincular'}
+                aria-label={m.oficiales.length ? 'Vinculado al banco' : 'Sin vincular'}
+                style={{ color: m.oficiales.length ? '#16a34a' : '#f59e0b', fontSize: 19, lineHeight: '22px' }}>●</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 700, overflowWrap: 'anywhere' }}>{m.Categoria || 'Sin categoría'}</div>
+                <div style={{ fontSize: 14, color: '#475569', overflowWrap: 'anywhere' }}>{m.Subcategoria || 'Sin subcategoría'}</div>
               </div>
-
-            )
-          }
-        )}
-
+              <strong style={{ fontSize: 17, whiteSpace: 'nowrap', color: Number(m.Importe ?? 0) >= 0 ? '#15803d' : '#b91c1c' }}>
+                {euros(m.Importe)}
+              </strong>
+              <button type="button" aria-label="Editar movimiento" onClick={() => abrirEdicion(m)} disabled={ocupado} style={iconoStyle}>✏️</button>
+              <button type="button" aria-label={m.oficiales.length ? 'No se puede eliminar un movimiento vinculado' : 'Eliminar movimiento'}
+                title={m.oficiales.length ? 'Vinculado: no se puede eliminar' : 'Eliminar'}
+                onClick={() => void borrarMovimiento(m)} disabled={ocupado || m.oficiales.length > 0}
+                style={{ ...iconoStyle, opacity: m.oficiales.length ? .3 : 1 }}>🗑️</button>
+            </div>
+            {m.Descripcion && <div style={{ fontSize: 13, color: '#334155', marginTop: 4, overflowWrap: 'anywhere' }}>{m.Descripcion}</div>}
+            <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>📅 {fechaES(m.fechaVisible)}</div>
+          </article>
+        ))}
       </div>
 
+      {/* ========================================================
+          SECCIÓN 12. VENTANA MODAL DE EDICIÓN
+          ======================================================== */}
+      {editando && <div role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,.55)',
+        display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 12 }}>
+        <div role="dialog" aria-modal="true" aria-label="Editar movimiento" style={{ width: '100%', maxWidth: 440,
+          maxHeight: '90vh', overflowY: 'auto', borderRadius: 16, padding: 16, background: 'white' }}>
+          <h3 style={{ margin: '0 0 12px', fontSize: 20, fontWeight: 700 }}>✏️ Editar movimiento</h3>
+          <p style={{ fontSize: 13, color: '#475569', marginBottom: 10 }}>
+            {editando.vinculado ? '🟢 Vinculado: importe bloqueado; se actualizarán ambas tablas.' : '🟠 Sin vincular: solo se actualizará gastos.'}
+          </p>
+          <label style={etiquetaStyle}>Fecha {editando.vinculado ? 'de valor' : 'del gasto'}
+            <input type="date" value={editando.fecha} onChange={e => setEditando({ ...editando, fecha: e.target.value })}
+              disabled={ocupado} style={selectorStyle} />
+          </label>
+          <label style={etiquetaStyle}>Importe
+            <input type="text" inputMode="decimal" value={editando.importe}
+              onChange={e => setEditando({ ...editando, importe: e.target.value })}
+              disabled={ocupado || editando.vinculado} style={{ ...selectorStyle, background: editando.vinculado ? '#e2e8f0' : '#f8fafc' }} />
+          </label>
+          <label style={etiquetaStyle}>Categoría
+            <select value={editando.categoria} onChange={e => setEditando({ ...editando, categoria: e.target.value, subcategoria: '' })}
+              disabled={ocupado} style={selectorStyle}>
+              <option value="">Seleccionar categoría</option>
+              {categoriasBD.map(c => <option key={c.categoria} value={c.categoria}>{c.categoria}</option>)}
+            </select>
+          </label>
+          <label style={etiquetaStyle}>Subcategoría
+            <select value={editando.subcategoria} onChange={e => setEditando({ ...editando, subcategoria: e.target.value })}
+              disabled={ocupado} style={selectorStyle}>
+              <option value="">Seleccionar subcategoría</option>
+              {subcategoriasBD.filter(s => s.categoria === editando.categoria).map(s =>
+                <option key={`${s.categoria}-${s.subcategoria}`} value={s.subcategoria}>{s.subcategoria}</option>)}
+            </select>
+          </label>
+          <label style={etiquetaStyle}>Descripción
+            <textarea rows={3} value={editando.descripcion} onChange={e => setEditando({ ...editando, descripcion: e.target.value })}
+              disabled={ocupado} style={{ ...selectorStyle, resize: 'vertical' }} />
+          </label>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button type="button" onClick={() => void guardarEdicion()} disabled={ocupado} style={{ ...accionStyle, background: '#2563eb' }}>
+              {ocupado ? 'Guardando...' : '💾 Guardar'}</button>
+            <button type="button" onClick={() => setEditando(null)} disabled={ocupado} style={{ ...accionStyle, background: '#64748b' }}>Cancelar</button>
+          </div>
+        </div>
+      </div>}
     </div>
-  )
+  );
 }
 
+// ============================================================
+// SECCIÓN 13. ESTILOS REUTILIZABLES
+// ============================================================
 const selectorStyle = {
-  padding: '12px',
-  borderRadius: '12px',
-  border: '1px solid #dbe4ee',
-  backgroundColor: '#f8fafc',
-  fontSize: '15px'
-} as const
-
-const inputStyle = {
-
-  width: '100%',
-
-  padding: '12px',
-
-  borderRadius: '10px',
-
-  border:
-    '1px solid #dbe4ee',
-
-  marginBottom: '10px'
-
-} as const
+  display: 'block', width: '100%', boxSizing: 'border-box', minWidth: 0,
+  minHeight: 42, padding: '8px', borderRadius: 9, border: '1px solid #cbd5e1',
+  background: '#f8fafc', color: '#111827', fontSize: 15,
+} as const;
+const etiquetaStyle = { display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 9 } as const;
+const iconoStyle = { border: 'none', background: 'transparent', cursor: 'pointer', padding: '2px', fontSize: 17, minWidth: 27 } as const;
+const accionStyle = { flex: 1, border: 'none', borderRadius: 9, padding: 12, color: 'white', fontWeight: 700, cursor: 'pointer' } as const;
