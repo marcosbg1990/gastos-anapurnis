@@ -22,7 +22,7 @@ export default function Login({ onLogin }: Props) {
   // en tu Login.tsx original. No inventes otra contraseña.
   // ============================================================
   function passwordCorrecta() {
-    return password === 'PEGA_AQUI_TU_CONTRASENA_ACTUAL'
+    return password === 'Anapurnis22'
   }
 
   // ============================================================
