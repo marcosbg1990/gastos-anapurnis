@@ -312,7 +312,7 @@ export default function AdminImportar() {
   // ============================================================
   function exportarExcel() {
     if (!filas.length) return;
-    const datos = filas.map(f => ({ FilaExcel: f.filaExcel, Estado: estado(f), Metodo: f.metodo,
+    const datos = filas.map(f => ({ FilaExcel: f.filaExcel, Estado: ({ verde: 'Clasificación segura', amarillo: 'Coincidencia ambigua', rojo: 'Faltan datos obligatorios', gris: 'Duplicado confirmado / excluido', naranja: 'Sin coincidencia' } as Record<Estado, string>)[estado(f)], Metodo: f.metodo,
       FechaOperacion: f.fecha_operacion, FechaValor: f.fecha_valor, Concepto: f.concepto,
       DescripcionBanco: f.descripcion_banco, Referencia: f.referencia,
       Importe: f.importe, Saldo: f.saldo_banco, Categoria: f.categoria,
@@ -326,6 +326,14 @@ export default function AdminImportar() {
   // SECCION 10. PANTALLA DE REVISION Y EDICION
   // Los datos originales bancarios no son editables.
   // ============================================================
+  // Etiquetas visibles: nunca mostrar solo el nombre del color.
+  const etiquetas: Record<Estado, string> = {
+    verde: '🟢 Clasificación segura',
+    amarillo: '🟡 Coincidencia ambigua',
+    rojo: '🔴 Faltan datos obligatorios',
+    gris: '⚪ Duplicado confirmado / excluido',
+    naranja: '🟠 Sin coincidencia',
+  };
   const colores: Record<Estado, string> = { verde: '#dcfce7', amarillo: '#fef9c3', rojo: '#fee2e2', gris: '#e2e8f0', naranja: '#ffedd5' };
   return <main style={{ color: '#0f172a', minWidth: 0 }}>
     <h1 style={{ fontSize: 25, fontWeight: 750 }}>Importación bancaria inteligente</h1>
@@ -344,11 +352,11 @@ export default function AdminImportar() {
         <strong>Total: {resumen.total}</strong><strong>Válidos: {resumen.validos}</strong>
         <strong>Pendientes: {resumen.pendientes}</strong><strong>Duplicados oficiales: {resumen.duplicados}</strong>
         <label>Filtrar por estado <select value={filtro} onChange={e => setFiltro(e.target.value as typeof filtro)} style={input}>
-          <option value="todos">Todos</option>{(['verde','amarillo','rojo','gris','naranja'] as Estado[]).map(c => <option key={c} value={c}>{c}</option>)}
+          <option value="todos">Todos</option>{(['verde','amarillo','rojo','gris','naranja'] as Estado[]).map(c => <option key={c} value={c}>{etiquetas[c]}</option>)}
         </select></label>
         <button type="button" style={boton} onClick={exportarExcel}>Exportar revisión Excel</button>
       </div>
-      <p style={{ fontSize: 13 }}>🟢 Clasificado · 🟡 Ambiguo · 🔴 Categoría pendiente · ⚪ Duplicado/excluido · 🟠 Clasificado manualmente</p>
+      <p style={{ fontSize: 13 }}>🟢 Clasificación segura · 🟡 Coincidencia ambigua · 🔴 Faltan datos obligatorios · ⚪ Duplicado confirmado / excluido · 🟠 Sin coincidencia</p>
       <div style={{ overflowX: 'auto', background: '#fff', borderRadius: 12 }}>
         <table style={{ borderCollapse: 'collapse', minWidth: 1550, width: '100%', fontSize: 13 }}>
           <thead><tr style={{ background: '#cbd5e1' }}>
@@ -357,7 +365,7 @@ export default function AdminImportar() {
           <tbody>{visibles.map(f => {
             const e = estado(f), bloqueada = f.guardada || f.duplicadoId != null;
             return <tr key={f.filaExcel} style={{ background: colores[e] }}>
-              <td style={celda}><strong>{e.toUpperCase()}</strong><br/>Fila {f.filaExcel}<br/>
+              <td style={celda}><strong>{etiquetas[e]}</strong><br/>Fila {f.filaExcel}<br/>
                 {!bloqueada && <label style={{ display: 'block', marginTop: 7 }}><input type="checkbox" checked={f.excluida} onChange={x => actualizarFila(f.filaExcel, { excluida: x.target.checked })}/> Excluir</label>}
               </td>
               <td style={celda}>{f.fecha_operacion}</td><td style={celda}>{f.concepto}</td>
