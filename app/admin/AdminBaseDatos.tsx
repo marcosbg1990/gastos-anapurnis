@@ -12,7 +12,7 @@ type Tabla = 'carpetas' | 'categorias_carpetas' | 'subcategorias_carpetas' | 'ga
 type Config = { nombre: Tabla; columnas: string[]; clave: string; editables: string[]; crear?: boolean; borrar?: boolean };
 const TABLAS: Config[] = [
   { nombre: 'carpetas', clave: 'id', columnas: ['id','anio','mes','categoria','in_amount','out_amount','cash','created_at'], editables: ['in_amount'] },
-  { nombre: 'categorias_carpetas', clave: 'catesoria', columnas: ['categoria','orden','activa'], editables: [] },
+  { nombre: 'categorias_carpetas', clave: 'categoria', columnas: ['categoria','orden','activa'], editables: [] },
   { nombre: 'subcategorias_carpetas', clave: 'id', columnas: ['id','categoria','subcategoria','orden','activa'], editables: ['categoria','subcategoria','activa'], crear: true, borrar: true },
   { nombre: 'gastos', clave: 'id', columnas: ['id','created_at','Fecha','Importe','Categoria','Subcategoria','Descripcion','Usuario'], editables: ['Fecha','Importe','Categoria','Subcategoria','Descripcion','Usuario'] },
   { nombre: 'gastos_oficiales', clave: 'id', columnas: ['id','created_at','fecha_operacion','fecha_valor','concepto','descripcion_banco','referencia','importe','saldo_banco','categoria','subcategoria','descripcion','gasto_manual_id','identificador_bancario','estado_revision'], editables: ['fecha_valor','categoria','subcategoria','descripcion','estado_revision'] },
