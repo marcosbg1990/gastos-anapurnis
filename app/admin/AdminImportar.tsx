@@ -2,7 +2,7 @@
 // ============================================================
 // SECCION 1. IMPORTACIONES, TIPOS Y CONFIGURACION
 // ============================================================
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ChangeEvent, CSSProperties } from 'react';
 import * as XLSX from 'xlsx';
 import { supabase } from '../../lib/supabase';
@@ -16,13 +16,15 @@ type Oficial = Banco & { id: number; gasto_manual_id: number | null; identificad
 type Regla = { id: number; patron: string; categoria: string; subcategoria: string; descripcion: string | null; prioridad: number | null; activa: boolean | null };
 type Categoria = { categoria: string; activa: boolean | null };
 type Subcategoria = { categoria: string; subcategoria: string; activa: boolean | null };
-type Estado = 'verde' | 'amarillo' | 'rojo' | 'naranja' | 'gris';
+type Estado = 'verde' | 'amarillo' | 'rojo' | 'naranja' | 'gris' | 'conflicto' | 'excluido' | 'guardado';
 type BancoExcel = Banco & { filaExcel: number; clave: string };
 type Fila = BancoExcel & {
   categoria: string; subcategoria: string; descripcion: string; metodo: string;
   manualId: number | null; candidatos: Manual[]; reglas: Regla[];
   duplicadoId: number | null; conflicto: boolean; excluida: boolean;
   guardada: boolean; decision: boolean; aviso: string;
+  conflictoTipo: 'historico' | 'excel' | 'ninguno'; historicos: number[];
+  conflictoRevisado: boolean; historicosRevisados: number[];
 };
 const LOTE = 500;
 
@@ -128,7 +130,9 @@ function analizar(bancos: BancoExcel[], manuales: Manual[], oficiales: Oficial[]
   const propuestas = bancos.map(b => {
     const duplicados = porHash.get(b.clave) ?? [];
     const posibleHistorico = duplicados.length ? [] : candidatosHistoricos(b, oficiales);
-    const conflicto = (grupos.get(b.clave) ?? 0) > 1 || duplicados.length > 1 || posibleHistorico.length > 0;
+    const repetidoExcel = (grupos.get(b.clave) ?? 0) > 1;
+    const conflicto = repetidoExcel || posibleHistorico.length > 0;
+    const conflictoTipo: Fila['conflictoTipo'] = repetidoExcel ? 'excel' : posibleHistorico.length ? 'historico' : 'ninguno';
     const candidatos = manuales.filter(m => !vinculados.has(m.id) && fechaValida(m.Fecha ?? '') &&
       m.Importe != null && Number.isFinite(Number(m.Importe)) &&
       centimos(Number(m.Importe)) === centimos(b.importe) && dias(m.Fecha!, b.fecha_operacion) <= 7)
@@ -138,7 +142,7 @@ function analizar(bancos: BancoExcel[], manuales: Manual[], oficiales: Oficial[]
       .sort((a, c) => Number(a.prioridad ?? 100) - Number(c.prioridad ?? 100));
     const ambigua = candidatos.length > 1 || (candidatos.length === 0 && coincidencias.length > 1) ||
       (candidatos.length > 0 && coincidencias.length > 0);
-    const manual = candidatos.length === 1 ? candidatos[0] : null;
+    const manual = candidatos.length === 1 && coincidencias.length === 0 ? candidatos[0] : null;
     const regla = coincidencias.length === 1 && candidatos.length === 0 ? coincidencias[0] : null;
     const aviso = duplicados.length ? `Duplicado oficial #${duplicados[0].id}` :
       posibleHistorico.length ? `Posible histórico #${posibleHistorico.map(o => o.id).join(', #')}: misma fecha, importe y saldo. Revisar antes de importar.` :
@@ -151,7 +155,9 @@ function analizar(bancos: BancoExcel[], manuales: Manual[], oficiales: Oficial[]
       metodo: manual ? `Manual #${manual.id}` : regla ? `Recurrente #${regla.id}` : 'Sin clasificar',
       manualId: manual?.id ?? null, candidatos, reglas: coincidencias,
       duplicadoId: duplicados.length ? duplicados[0].id : null,
-      conflicto, excluida: false, guardada: false, decision: !ambigua,
+      conflicto, conflictoTipo, historicos: posibleHistorico.map(o => o.id),
+      conflictoRevisado: false, historicosRevisados: [],
+      excluida: false, guardada: false, decision: !ambigua,
       aviso,
     };
   });
@@ -175,34 +181,66 @@ export default function AdminImportar() {
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
   const bloqueo = useRef(false);
-  const [filtro, setFiltro] = useState<'todos' | Estado>('todos');
+  // La clasificación y el vínculo manual son independientes.
+  // Tres campos completos bastan aunque existan varias propuestas.
   function clasificacionValida(f: Fila): boolean {
-    return categorias.some(c => c.categoria === f.categoria && c.activa !== false) &&
-      subcategorias.some(s => s.categoria === f.categoria && s.subcategoria === f.subcategoria && s.activa !== false);
+    return !!f.descripcion.trim() &&
+      categorias.some(c => c.categoria === f.categoria && c.activa !== false) &&
+      subcategorias.some(s => s.categoria === f.categoria &&
+        s.subcategoria === f.subcategoria && s.activa !== false);
+  }
+  function conflictoPendiente(f: Fila): boolean {
+    return f.conflicto && !(f.conflictoTipo === 'historico' && f.conflictoRevisado);
   }
   function estado(f: Fila): Estado {
     if (f.duplicadoId != null) return 'rojo';
-    if (f.guardada || f.excluida) return 'gris';
-    if (f.conflicto || !f.decision) return 'amarillo';
-    if (f.candidatos.length > 0) return 'amarillo';
-    if (f.metodo.startsWith('Recurrente')) return 'verde';
-    return 'naranja';
+    if (f.guardada) return 'guardado';
+    if (f.excluida) return 'excluido';
+    if (conflictoPendiente(f)) return 'conflicto';
+    if (f.manualId != null && filas.some(o => o.filaExcel !== f.filaExcel && !o.excluida && !o.guardada && o.manualId === f.manualId)) return 'conflicto';
+    return clasificacionValida(f) ? 'verde' : 'naranja';
   }
   function validaParaGuardar(f: Fila): boolean {
-    return !f.guardada && !f.excluida && f.duplicadoId == null && !f.conflicto &&
-      f.decision && clasificacionValida(f);
+    return estado(f) === 'verde';
   }
-  const resumen = useMemo(() => ({
-    total: filas.length, validos: filas.filter(validaParaGuardar).length,
-    pendientes: filas.filter(f => !f.guardada && !f.excluida && f.duplicadoId == null && !validaParaGuardar(f)).length,
-    duplicados: filas.filter(f => f.duplicadoId != null).length,
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [filas, categorias, subcategorias]);
+  const resumen = {
+    total: filas.length,
+    validos: filas.filter(validaParaGuardar).length,
+    pendientes: filas.filter(f => estado(f) === 'naranja').length,
+    conflictos: filas.filter(f => estado(f) === 'conflicto').length,
+    excluidos: filas.filter(f => estado(f) === 'excluido').length,
+    duplicados: filas.filter(f => estado(f) === 'rojo').length,
+    guardados: filas.filter(f => estado(f) === 'guardado').length,
+  };
+  const [filtro, setFiltro] = useState<'todos' | Estado>('todos');
+  const [abiertos, setAbiertos] = useState<number[]>([]);
+  const [textosAbiertos, setTextosAbiertos] = useState<number[]>([]);
   const visibles = filas.filter(f => filtro === 'todos' || estado(f) === filtro);
   function actualizarFila(n: number, cambios: Partial<Fila>) {
     setFilas(prev => prev.map(f => f.filaExcel === n ? { ...f, ...cambios } : f));
   }
-
+  function alternar(n: number, lista: number[], setter: (x: number[]) => void) {
+    setter(lista.includes(n) ? lista.filter(x => x !== n) : [...lista, n]);
+  }
+  function siguientePendiente() {
+    const f = filas.find(x => estado(x) === 'naranja' || estado(x) === 'conflicto');
+    if (!f) { setMensaje('No quedan movimientos pendientes de revisión.'); return; }
+    setFiltro('todos');
+    window.setTimeout(() => {
+      const elemento = document.getElementById(`importar-fila-${f.filaExcel}`);
+      elemento?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      elemento?.querySelector<HTMLElement>('select,textarea,button')?.focus({ preventScroll: true });
+    }, 30);
+  }
+  // Revisión explícita de una posible coincidencia histórica.
+  // No permite ignorar hashes duplicados ni huellas repetidas en Excel.
+  function confirmarHistoricoNuevo(f: Fila) {
+    if (f.conflictoTipo !== 'historico' || f.duplicadoId != null) return;
+    if (!window.confirm(`La fila ${f.filaExcel} coincide en fecha, importe y saldo con ${f.historicos.join(', ')}. ¿Has comprobado que es otra operación bancaria distinta?`)) return;
+    actualizarFila(f.filaExcel, { conflictoRevisado: true,
+      historicosRevisados: [...f.historicos],
+      aviso: 'Posible histórico revisado: confirmado como operación distinta.' });
+  }
   // ============================================================
   // SECCION 6. LECTURA DE EXCEL, GENERACION SHA Y COMPARACION
   // ============================================================
@@ -302,7 +340,11 @@ export default function AdminImportar() {
           .select('id,importe,saldo_banco').eq('fecha_operacion', f.fecha_operacion)
           .eq('importe', f.importe).eq('saldo_banco', f.saldo_banco);
         if (ep) throw new Error('No se pudieron revisar los movimientos históricos.');
-        if ((parecidos ?? []).length) {
+        const idsParecidos = (parecidos ?? []).map(x => x.id).sort((a,b) => a-b);
+        const revisados = [...f.historicosRevisados].sort((a,b) => a-b);
+        const revisionValida = f.conflictoTipo === 'historico' && f.conflictoRevisado &&
+          idsParecidos.length === revisados.length && idsParecidos.every((id,i) => id === revisados[i]);
+        if (idsParecidos.length && !revisionValida) {
           omitidos++; actualizarFila(f.filaExcel, { conflicto: true,
             aviso: 'Posible histórico con misma fecha, importe y saldo. Revisar manualmente.' }); continue;
         }
@@ -365,13 +407,20 @@ export default function AdminImportar() {
   // SECCION 10. PANTALLA DE REVISION, EDICION Y GUARDADO
   // ============================================================
   const etiquetas: Record<Estado, string> = {
-    verde: '🟢 Regla recurrente', amarillo: '🟡 Coincidencia / revisión',
-    rojo: '🔴 Duplicado oficial', naranja: '🟠 Sin coincidencia', gris: '⚪ Guardado / excluido',
+    verde: '🟢 Válido', amarillo: '🟡 Propuesta manual',
+    rojo: '🔴 Duplicado', naranja: '🟠 Pendiente', gris: '⚪ Excluido',
+    conflicto: '🟡 Conflicto bancario', excluido: '⚪ Excluido', guardado: '🔵 Guardado',
   };
   const colores: Record<Estado, string> = {
     verde: '#dcfce7', amarillo: '#fef9c3', rojo: '#fee2e2',
-    naranja: '#ffedd5', gris: '#e2e8f0',
+    naranja: '#ffedd5', gris: '#e2e8f0', conflicto: '#fef9c3',
+    excluido: '#e2e8f0', guardado: '#dbeafe',
   };
+  const tarjetas: { clave: 'verde'|'naranja'|'conflicto'|'excluido'|'rojo'; valor: number }[] = [
+    { clave: 'verde', valor: resumen.validos }, { clave: 'naranja', valor: resumen.pendientes },
+    { clave: 'conflicto', valor: resumen.conflictos }, { clave: 'excluido', valor: resumen.excluidos },
+    { clave: 'rojo', valor: resumen.duplicados },
+  ];
   return <main style={{ color: '#0f172a', minWidth: 0 }}>
     <h1 style={{ fontSize: 25, fontWeight: 750 }}>Importación bancaria inteligente</h1>
     <p style={{ fontSize: 13, color: '#475569' }}>Identificación SHA-256 y revisión de movimientos antes del guardado.</p>
@@ -388,61 +437,89 @@ export default function AdminImportar() {
     {error && <p role="alert" style={{ ...panel, background: '#fee2e2', color: '#991b1b' }}>{error}</p>}
     {mensaje && <p role="status" style={{ ...panel, background: '#dcfce7', color: '#166534' }}>{mensaje}</p>}
     {!!filas.length && <>
-      <div style={{ ...panel, display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'end' }}>
-        <strong>Total: {resumen.total}</strong><strong>Válidos: {resumen.validos}</strong>
-        <strong>Pendientes: {resumen.pendientes}</strong><strong>Duplicados: {resumen.duplicados}</strong>
-        <label>Filtrar por estado <select value={filtro} onChange={e => setFiltro(e.target.value as typeof filtro)} style={input}>
-          <option value="todos">Todos</option>{(['verde','amarillo','rojo','naranja','gris'] as Estado[]).map(c => <option key={c} value={c}>{etiquetas[c]}</option>)}
-        </select></label>
+      {/* SECCION 10.1. TARJETAS INTERACTIVAS Y NAVEGACION */}
+      <section style={{ ...panel, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <strong>Total: {resumen.total}</strong>
+        {tarjetas.map(t => <button key={t.clave} type="button" aria-pressed={filtro === t.clave}
+          onClick={() => setFiltro(filtro === t.clave ? 'todos' : t.clave)}
+          style={{ ...boton, background: colores[t.clave], color: '#0f172a',
+            border: filtro === t.clave ? '2px solid #2563eb' : '2px solid #cbd5e1' }}>
+          {etiquetas[t.clave]}: {t.valor}
+        </button>)}
+        <button type="button" style={boton} onClick={() => setFiltro('todos')}>Mostrar todos</button>
+        <button type="button" style={boton} onClick={siguientePendiente}>Ir al siguiente pendiente</button>
         <button type="button" style={boton} onClick={exportarExcel}>Exportar revisión Excel</button>
-      </div>
-      <div style={{ overflowX: 'auto', background: '#fff', borderRadius: 12 }}>
-        <table style={{ borderCollapse: 'collapse', minWidth: 1650, width: '100%', fontSize: 13 }}>
-          <thead><tr style={{ background: '#cbd5e1' }}>
-            {['Estado / acción','Fecha operación','Fecha valor','Concepto','Descripción banco','Referencia','Importe','Saldo','Categoría','Subcategoría','Descripción editable','Método y coincidencias'].map(h => <th key={h} style={celda}>{h}</th>)}
+        {resumen.guardados > 0 && <strong>Guardados: {resumen.guardados}</strong>}
+      </section>
+      {/* SECCION 10.2. TABLA COMPACTA, CABECERA FIJA Y CAMPOS EDITABLES */}
+      <div style={{ overflow: 'auto', maxHeight: '70vh', background: '#fff', borderRadius: 12 }}>
+        <table style={{ borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', minWidth: 1850, width: '100%', fontSize: 12 }}>
+          <colgroup>
+            {[112,104,132,170,260,110,105,110,150,160,205,232].map((w,i) => <col key={i} style={{width:w}} />)}
+          </colgroup>
+          <thead><tr>
+            {['Estado / acción','Fecha operación','Fecha valor','Concepto','Descripción banco','Referencia','Importe','Saldo','Categoría','Subcategoría','Descripción editable','Método y coincidencias'].map(h =>
+              <th key={h} style={{ ...celda, position: 'sticky', top: 0, zIndex: 2,
+                background: '#cbd5e1', fontWeight: 700 }}>{h}</th>)}
           </tr></thead>
           <tbody>{visibles.map(f => {
             const e = estado(f), bloqueada = f.guardada || f.duplicadoId != null;
-            return <tr key={f.filaExcel} style={{ background: colores[e] }}>
-              <td style={celda}><strong>{etiquetas[e]}</strong><br/>Fila {f.filaExcel}<br/>
-                {!bloqueada && <label style={{ display: 'block', marginTop: 7 }}>
+            const tienePropuestas = f.candidatos.length > 0 || f.reglas.length > 0;
+            const mostrar = abiertos.includes(f.filaExcel);
+            const largo = textosAbiertos.includes(f.filaExcel);
+            return <tr id={`importar-fila-${f.filaExcel}`} key={f.filaExcel} style={{ background: colores[e] }}>
+              <td style={celda}><strong>{etiquetas[e]}</strong><div>Fila {f.filaExcel}</div>
+                {!bloqueada && <label style={{ display: 'block', marginTop: 4 }}>
                   <input type="checkbox" checked={f.excluida} onChange={x => actualizarFila(f.filaExcel, { excluida: x.target.checked })}/> Excluir
                 </label>}
               </td>
               <td style={celda}>{f.fecha_operacion}</td>
-              <td style={celda}><input aria-label={`Fecha valor fila ${f.filaExcel}`} type="date" style={input}
+              <td style={celda}><input aria-label={`Fecha valor fila ${f.filaExcel}`} type="date" className="importar-editable" style={{...input, minWidth:0}}
                 disabled={bloqueada || f.excluida} value={f.fecha_valor}
                 onChange={x => actualizarFila(f.filaExcel, { fecha_valor: x.target.value })}/></td>
-              <td style={celda}>{f.concepto}</td>
-              <td style={{ ...celda, maxWidth: 220, overflowWrap: 'anywhere' }}>{f.descripcion_banco}</td>
-              <td style={celda}>{f.referencia}</td><td style={celda}>{dinero(f.importe)}</td><td style={celda}>{dinero(f.saldo_banco)}</td>
-              <td style={celda}><select aria-label={`Categoría fila ${f.filaExcel}`} style={input} disabled={bloqueada || f.excluida} value={f.categoria}
+              <td style={{...celda, overflowWrap:'anywhere'}}>{f.concepto}</td>
+              <td style={celda}>
+                <div style={largo ? {overflowWrap:'anywhere'} : {display:'-webkit-box', WebkitBoxOrient:'vertical', WebkitLineClamp:2, overflow:'hidden', overflowWrap:'anywhere'}}>{f.descripcion_banco}</div>
+                {f.descripcion_banco.length > 65 && <button type="button" style={enlace} onClick={() => alternar(f.filaExcel,textosAbiertos,setTextosAbiertos)}>{largo?'Ver menos':'Ver más'}</button>}
+              </td>
+              <td style={{...celda,overflowWrap:'anywhere'}}>{f.referencia}</td>
+              <td style={{...celda,whiteSpace:'nowrap',textAlign:'right'}}>{dinero(f.importe)}</td>
+              <td style={{...celda,whiteSpace:'nowrap',textAlign:'right'}}>{dinero(f.saldo_banco)}</td>
+              <td style={celda}><select aria-label={`Categoría fila ${f.filaExcel}`} className="importar-editable" style={{...input,minWidth:0}} disabled={bloqueada || f.excluida} value={f.categoria}
                 onChange={x => actualizarFila(f.filaExcel, { categoria: x.target.value, subcategoria: '', metodo: 'Manual (editado)' })}>
                 <option value="">Seleccionar...</option>{categorias.filter(c => c.activa !== false).map(c => <option key={c.categoria} value={c.categoria}>{c.categoria}</option>)}
               </select></td>
-              <td style={celda}><select aria-label={`Subcategoría fila ${f.filaExcel}`} style={input} disabled={bloqueada || f.excluida || !f.categoria} value={f.subcategoria}
+              <td style={celda}><select aria-label={`Subcategoría fila ${f.filaExcel}`} className="importar-editable" style={{...input,minWidth:0}} disabled={bloqueada || f.excluida || !f.categoria} value={f.subcategoria}
                 onChange={x => actualizarFila(f.filaExcel, { subcategoria: x.target.value, metodo: 'Manual (editado)' })}>
                 <option value="">Seleccionar...</option>{subcategorias.filter(s => s.activa !== false && s.categoria === f.categoria).map(s => <option key={s.subcategoria} value={s.subcategoria}>{s.subcategoria}</option>)}
               </select></td>
-              <td style={celda}><textarea aria-label={`Descripción fila ${f.filaExcel}`} rows={2} style={{ ...input, minWidth: 170 }} disabled={bloqueada || f.excluida}
+              <td style={celda}><textarea aria-label={`Descripción fila ${f.filaExcel}`} className="importar-editable" rows={2} style={{...input,minWidth:0,resize:'vertical'}} disabled={bloqueada || f.excluida}
                 value={f.descripcion} onChange={x => actualizarFila(f.filaExcel, { descripcion: x.target.value })}/></td>
-              <td style={{ ...celda, minWidth: 250 }}><strong>{f.metodo}</strong>{f.aviso && <p style={{ color: '#9a3412' }}>{f.aviso}</p>}
-                {!bloqueada && !f.excluida && (f.candidatos.length > 0 || f.reglas.length > 0 || !f.decision) && <div>
-                  {f.candidatos.filter(m => !filas.some(o => o.filaExcel !== f.filaExcel && !o.excluida && o.manualId === m.id)).map(m =>
-                    <button key={`m${m.id}`} type="button" style={mini} onClick={() => usarManual(f, m.id)}>
-                      Usar manual #{m.id} · {m.Fecha} · {m.Descripcion || 'Sin descripción'}
-                    </button>)}
-                  {f.reglas.map(r => <button key={`r${r.id}`} type="button" style={mini} onClick={() => usarRegla(f, r.id)}>
+              <td style={celda}><strong>{f.metodo}</strong>
+                {f.aviso && <p style={{color:'#92400e',margin:'4px 0',overflowWrap:'anywhere'}}>{f.aviso}</p>}
+                {f.manualId != null && !bloqueada && <button type="button" style={enlace} onClick={() => sinManual(f)}>Quitar vínculo manual #{f.manualId}</button>}
+                {tienePropuestas && !bloqueada && !f.excluida && <button type="button" style={mini} aria-expanded={mostrar}
+                  onClick={() => alternar(f.filaExcel,abiertos,setAbiertos)}>{mostrar?'Ocultar coincidencias':`Ver coincidencias (${f.candidatos.length+f.reglas.length})`}</button>}
+                {mostrar && !bloqueada && !f.excluida && <div>
+                  {f.candidatos.map(m => <button key={`m${m.id}`} type="button" style={mini} onClick={() => usarManual(f,m.id)}>
+                    Usar manual #{m.id} · {m.Fecha} · {m.Descripcion || 'Sin descripción'}
+                  </button>)}
+                  {f.reglas.map(r => <button key={`r${r.id}`} type="button" style={mini} onClick={() => usarRegla(f,r.id)}>
                     Usar recurrente #{r.id} · {r.patron}
                   </button>)}
-                  <button type="button" style={mini} onClick={() => sinManual(f)}>Ninguno corresponde / clasificar yo</button>
+                  <button type="button" style={mini} onClick={() => sinManual(f)}>Clasificar sin vínculo manual</button>
                 </div>}
-                {!bloqueada && f.conflicto && <small>Revisión de identidad obligatoria. No se guarda esta fila.</small>}
+                {f.conflictoTipo === 'historico' && !f.conflictoRevisado && !bloqueada && !f.excluida &&
+                  <button type="button" style={{...mini,background:'#fef3c7'}} onClick={() => confirmarHistoricoNuevo(f)}>
+                    Revisé los históricos: es otro movimiento
+                  </button>}
+                {f.conflictoTipo === 'excel' && <small>Huella repetida dentro del archivo. Excluir las filas repetidas y recargar un extracto corregido.</small>}
               </td>
             </tr>;
           })}</tbody>
         </table>
       </div>
+      <style>{`.importar-editable:focus { outline: 2px solid #2563eb; outline-offset: 1px; border-color: #2563eb !important; box-shadow: 0 0 0 3px #bfdbfe; }`}</style>
       <div style={{ ...panel, marginTop: 16 }}>
         <button type="button" style={{ ...boton, background: '#047857', opacity: resumen.validos && !guardando ? 1 : .5 }}
           disabled={guardando || cargando || resumen.validos === 0} onClick={() => void guardarGastos()}>
@@ -458,7 +535,8 @@ export default function AdminImportar() {
 // SECCION 11. ESTILOS REUTILIZABLES
 // ============================================================
 const panel: CSSProperties = { background: '#fff', padding: 16, borderRadius: 12, marginBottom: 14, boxShadow: '0 2px 8px rgba(0,0,0,.06)' };
-const celda: CSSProperties = { padding: 10, textAlign: 'left', verticalAlign: 'top', borderBottom: '1px solid #cbd5e1' };
-const input: CSSProperties = { display: 'block', width: '100%', boxSizing: 'border-box', minWidth: 140, padding: 8, border: '1px solid #94a3b8', borderRadius: 7, background: '#fff', color: '#0f172a' };
+const celda: CSSProperties = { padding: '7px 8px', textAlign: 'left', verticalAlign: 'top', borderBottom: '1px solid #cbd5e1' };
+const input: CSSProperties = { display: 'block', width: '100%', boxSizing: 'border-box', minWidth: 0, padding: 6, border: '1px solid #94a3b8', borderRadius: 7, background: '#fff', color: '#0f172a' };
 const boton: CSSProperties = { padding: '11px 15px', border: 0, borderRadius: 8, background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer' };
+const enlace: CSSProperties = {border:0,background:'transparent',color:'#1d4ed8',cursor:'pointer',padding:'3px 0',textDecoration:'underline',textAlign:'left'};
 const mini: CSSProperties = { display: 'block', width: '100%', textAlign: 'left', padding: 7, marginTop: 5, borderRadius: 6, border: '1px solid #94a3b8', background: '#fff', cursor: 'pointer' };
