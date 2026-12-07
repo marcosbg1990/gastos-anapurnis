@@ -1,6 +1,6 @@
 'use client';
 // ============================================================
-// SECCIÓN 1. IMPORTACIONES DEL ADMINISTRADOR
+// SECCION 1. IMPORTACIONES DEL ADMINISTRADOR
 // ============================================================
 import { useEffect, useState } from 'react';
 import AdminGastos from './AdminGastos';
@@ -9,23 +9,24 @@ import AdminCategorias from './AdminCategorias';
 import AdminEstadisticas from './AdminEstadisticas';
 import AdminBaseDatos from './AdminBaseDatos';
 import AdminCarpetas from './Carpetas/AdminCarpetas';
+import AdminValidacion from './AdminValidacion';
 
 export default function AdminPage() {
   // ============================================================
-  // SECCIÓN 2. ESTADO DEL ADMINISTRADOR
+  // SECCION 2. ESTADO DEL ADMINISTRADOR
   // ============================================================
   const [pantalla,setPantalla] = useState('GASTOS');
   const [acceso,setAcceso] = useState<'comprobando'|'permitido'|'denegado'>('comprobando');
   // ============================================================
-  // SECCIÓN 3. COMPROBACIÓN PROVISIONAL DE ACCESO (SIN CAMBIOS)
-  // No sustituye autenticación real ni RLS.
+  // SECCION 3. COMPROBACION PROVISIONAL DE ACCESO (SIN CAMBIOS)
+  // No sustituye autenticacion real ni RLS.
   // ============================================================
   useEffect(()=>{
     const autorizado=sessionStorage.getItem('anapurnis_admin_acceso')==='si' && localStorage.getItem('usuario')==='Administrador';
     setAcceso(autorizado?'permitido':'denegado');
   },[]);
   // ============================================================
-  // SECCIÓN 4. MENÚ UNIFICADO (SIN EXPORTAR)
+  // SECCION 4. MENU UNIFICADO (NUEVA VALIDACION)
   // ============================================================
   const menu=[
     {nombre:'GASTOS',icono:'💰'},
@@ -34,9 +35,10 @@ export default function AdminPage() {
     {nombre:'ESTADISTICAS',icono:'📊'},
     {nombre:'BASE DATOS',icono:'🗄️'},
     {nombre:'CARPETAS',icono:'📁'},
+    {nombre:'VALIDACION',icono:'✅'},
   ];
   // ============================================================
-  // SECCIÓN 5. PANTALLA SIN ACCESO
+  // SECCION 5. PANTALLA SIN ACCESO
   // ============================================================
   if(acceso==='comprobando') return null;
   if(acceso==='denegado') return <div style={{maxWidth:420,margin:'80px auto',padding:24,textAlign:'center'}}>
@@ -44,7 +46,7 @@ export default function AdminPage() {
     <button type="button" onClick={()=>{window.location.href='/';}} style={{padding:'12px 20px',background:'#2563eb',color:'white',border:0,borderRadius:10}}>Ir al inicio</button>
   </div>;
   // ============================================================
-  // SECCIÓN 6. PANEL Y CONTENIDO (EXPORTAR UNIFICADO EN BASE DATOS)
+  // SECCION 6. PANEL Y CONTENIDO (NUEVA VALIDACION)
   // ============================================================
   return <div style={{display:'flex',minHeight:'100vh',background:'#f8fafc'}}>
     <aside style={{width:250,flexShrink:0,background:'#0f172a',color:'white',padding:20,boxShadow:'2px 0 10px rgba(0,0,0,.1)'}}>
@@ -58,6 +60,7 @@ export default function AdminPage() {
       {pantalla==='ESTADISTICAS'&&<AdminEstadisticas/>}
       {pantalla==='BASE DATOS'&&<AdminBaseDatos/>}
       {pantalla==='CARPETAS'&&<AdminCarpetas/>}
+      {pantalla==='VALIDACION'&&<AdminValidacion/>}
     </div>
   </div>;
 }
