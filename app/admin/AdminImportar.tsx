@@ -113,15 +113,16 @@ function analizar(bancos: (Banco & { filaExcel: number })[], manuales: Manual[],
     const coincidencias = reglas.filter(r => r.activa !== false && normalizar(r.patron) &&
       `${normalizar(b.concepto)} ${normalizar(b.descripcion_banco)}`.includes(normalizar(r.patron)))
       .sort((a, c) => Number(a.prioridad ?? 100) - Number(c.prioridad ?? 100));
-    const ambigua = candidatos.length > 1 || coincidencias.length > 1 || (candidatos.length === 1 && coincidencias.length > 0);
+    const ambigua = candidatos.length > 1 || (candidatos.length === 0 && coincidencias.length > 1);
     const regla = coincidencias.length === 1 && candidatos.length === 0 ? coincidencias[0] : null;
-    const manual = candidatos.length === 1 && coincidencias.length === 0 ? candidatos[0] : null;
+    // Prioridad: un unico gasto manual libre, aunque tambien exista una regla recurrente.
+    const manual = candidatos.length === 1 ? candidatos[0] : null;
     const conflicto = (grupos.get(clave) ?? 0) > 1;
     return {
-      ...b, clave, categoria: regla?.categoria ?? manual?.Categoria ?? '',
-      subcategoria: regla?.subcategoria ?? manual?.Subcategoria ?? '',
-      descripcion: regla?.descripcion ?? manual?.Descripcion ?? '',
-      metodo: regla ? `Recurrente #${regla.id}` : manual ? `Manual #${manual.id}` : 'Sin clasificar',
+      ...b, clave, categoria: manual?.Categoria ?? regla?.categoria ?? '',
+      subcategoria: manual?.Subcategoria ?? regla?.subcategoria ?? '',
+      descripcion: manual?.Descripcion ?? regla?.descripcion ?? '',
+      metodo: manual ? `Manual #${manual.id}` : regla ? `Recurrente #${regla.id}` : 'Sin clasificar',
       manualId: manual?.id ?? null, candidatos, reglas: coincidencias,
       duplicadoId: duplicados.length ? duplicados[0].id : null, conflicto,
       excluida: false, guardada: false, decision: !ambigua,
@@ -134,7 +135,7 @@ function analizar(bancos: (Banco & { filaExcel: number })[], manuales: Manual[],
   const uso = new Map<number, number>();
   for (const f of propuestas) if (f.manualId != null) uso.set(f.manualId, (uso.get(f.manualId) ?? 0) + 1);
   return propuestas.map(f => f.manualId != null && (uso.get(f.manualId) ?? 0) > 1
-    ? { ...f, decision: false, aviso: 'El mismo gasto manual coincide con varios movimientos bancarios. Selecciona uno.' }
+    ? { ...f, manualId: null, metodo: 'Sin clasificar', categoria: '', subcategoria: '', descripcion: '', decision: false, aviso: 'El mismo gasto manual coincide con varios movimientos bancarios. Selecciona uno.' }
     : f);
 }
 
@@ -227,7 +228,7 @@ export default function AdminImportar() {
   // Un gasto manual solo puede asignarse a una fila del lote.
   // ============================================================
   function usarManual(f: Fila, id: number) {
-    if (filas.some(o => o.filaExcel !== f.filaExcel && !o.excluida && !o.guardada && o.manualId === id)) {
+    if (filas.some(o => o.filaExcel !== f.filaExcel && !o.excluida && o.manualId === id)) {
       setError(`El gasto manual #${id} ya está seleccionado en otra fila.`); return;
     }
     const m = f.candidatos.find(c => c.id === id);
@@ -258,7 +259,8 @@ export default function AdminImportar() {
     if (bloqueo.current) return;
     const elegibles = filas.filter(validaParaGuardar);
     if (!elegibles.length) { setError('No hay movimientos válidos para guardar.'); return; }
-    if (!window.confirm(`Se intentarán guardar ${elegibles.length} movimientos válidos. Los demás permanecerán pendientes. ¿Continuar?`)) return;
+    const pendientesPrevios = filas.filter(f => !f.guardada && f.duplicadoId == null && !validaParaGuardar(f));
+    if (!window.confirm(`Se intentarán guardar ${elegibles.length} movimientos válidos. ${pendientesPrevios.length ? `⚠️ ATENCIÓN: ${pendientesPrevios.length} movimientos del extracto seguirán pendientes de importar. ` : ''}¿Continuar?`)) return;
     bloqueo.current = true; setGuardando(true); setError(''); setMensaje('');
     let guardados = 0, omitidos = 0;
     try {
@@ -301,7 +303,9 @@ export default function AdminImportar() {
         if (f.manualId != null) usados.add(f.manualId);
         actualizarFila(f.filaExcel, { guardada: true, aviso: `Guardado como oficial #${data[0].id}` });
       }
-      setMensaje(`Guardados: ${guardados}. Omitidos por conflicto: ${omitidos}. Los pendientes siguen visibles.`);
+      // Se calcula con el resultado de este guardado, sin depender de setState asincrono.
+      const restantes = pendientesPrevios.length + elegibles.length - guardados;
+      setMensaje(`Guardados: ${guardados}. Omitidos por conflicto: ${omitidos}. ${restantes ? `⚠️ ATENCIÓN: quedan al menos ${restantes} movimientos sin importar. Revisa las filas pendientes antes de cerrar.` : 'Todos los movimientos procesables han sido atendidos.'}`);
     } catch (err) { setError(`${mensajeError(err)} Se guardaron ${guardados} antes del error; no repitas sin volver a analizar.`); }
     finally { bloqueo.current = false; setGuardando(false); }
   }
@@ -382,8 +386,8 @@ export default function AdminImportar() {
               <td style={celda}><textarea aria-label={`Descripción fila ${f.filaExcel}`} rows={2} style={{ ...input, minWidth: 170 }} disabled={bloqueada || f.excluida}
                 value={f.descripcion} onChange={x => actualizarFila(f.filaExcel, { descripcion: x.target.value })}/></td>
               <td style={{ ...celda, minWidth: 250 }}><strong>{f.metodo}</strong>{f.aviso && <p style={{ color: '#9a3412' }}>{f.aviso}</p>}
-                {!bloqueada && !f.excluida && !f.decision && <div>
-                  {f.candidatos.map(m => <button key={`m${m.id}`} type="button" style={mini} onClick={() => usarManual(f, m.id)}>
+                {!bloqueada && !f.excluida && (f.candidatos.length > 0 || f.reglas.length > 0 || !f.decision) && <div>
+                  {f.candidatos.filter(m => !filas.some(o => o.filaExcel !== f.filaExcel && !o.excluida && o.manualId === m.id)).map(m => <button key={`m${m.id}`} type="button" style={mini} onClick={() => usarManual(f, m.id)}>
                     Usar manual #{m.id} · {m.Fecha} · {m.Descripcion || 'Sin descripción'}
                   </button>)}
                   {f.reglas.map(r => <button key={`r${r.id}`} type="button" style={mini} onClick={() => usarRegla(f, r.id)}>
