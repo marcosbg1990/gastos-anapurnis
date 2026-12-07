@@ -1,9 +1,9 @@
 'use client';
 // ============================================================
 // SECCION 1. IMPORTACIONES, TIPOS Y CONSTANTES
-// Pantalla de auditoria. SOLO LECTURA: no modifica Supabase.
+// Validacion mensual y guardado directo con respaldo y verificacion.
 // ============================================================
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 
 type Carpeta = { id: number; anio: number; mes: number; categoria: string; in_amount: number; out_amount: number; cash: number };
@@ -112,6 +112,8 @@ export default function AdminValidacion() {
   const [abiertos, setAbiertos] = useState<number[]>([]);
   const [soloAlertas, setSoloAlertas] = useState(false);
   const [mensaje, setMensaje] = useState('');
+  const [guardando, setGuardando] = useState<number | null>(null);
+  const bloqueo = useRef(false);
   const cargar = useCallback(async () => {
     setCargando(true); setError(''); setDatos([]);
     try {
@@ -124,7 +126,79 @@ export default function AdminValidacion() {
     finally { setCargando(false); }
   }, []);
   useEffect(() => { void cargar(); }, [cargar]);
-  const visibles = useMemo(() => (soloAlertas ? datos.filter(d => d.avisos.length) : datos).slice().sort((a, b) => b.clave - a.clave), [datos, soloAlertas]);
+  // ============================================================
+  // SECCION 4.1. ACTUALIZACION DIRECTA DEL MES ELEGIDO
+  // No es atomica. Ante error, intenta restaurar filas ya escritas.
+  // Se descarga respaldo antes de iniciar y se comprueba cada fila.
+  // No se modifica IN ni ningun mes posterior.
+  // ============================================================
+  async function actualizarMes(d: Mes) {
+    if (bloqueo.current || cargando) return;
+    bloqueo.current = true;
+    setGuardando(d.clave); setError(''); setMensaje('');
+    const originales: Carpeta[] = [];
+    const escritos: number[] = [];
+    try {
+      // Releer datos reales justo antes de calcular, no confiar en pantalla antigua.
+      const [carpetas, oficiales] = await Promise.all([
+        leerTodo<Carpeta>('carpetas', 'id,anio,mes,categoria,in_amount,out_amount,cash'),
+        leerTodo<Oficial>('gastos_oficiales', 'id,fecha_valor,importe,categoria,saldo_banco,estado_revision'),
+      ]);
+      const revisado = validar(carpetas, oficiales).find(m => m.clave === d.clave);
+      if (!revisado) throw new Error('Mes no encontrado.');
+      if (revisado.carpetas.length !== 13 || new Set(revisado.carpetas.map(c => c.categoria)).size !== 13 ||
+          ORDEN.some(cat => !revisado.carpetas.some(c => c.categoria === cat)))
+        throw new Error('Las 13 carpetas no estan completas.');
+      if (revisado.detalles.some(x => x.cashEsperado === null || !Number.isFinite(x.cashEsperado) ||
+          !Number.isFinite(Number(x.carpeta.in_amount)) || !Number.isFinite(x.outOficial)))
+        throw new Error('No se puede calcular el CASH de todas las carpetas.');
+      if (revisado.sinClasificar > 0)
+        throw new Error('Hay movimientos del mes sin clasificar. Revisalos antes de guardar.');
+      // Guardar respaldo local antes de cualquier escritura.
+      originales.push(...revisado.carpetas.map(c => ({...c})));
+      const contenido = JSON.stringify({periodo: `${d.anio}-${String(d.mes).padStart(2,'0')}`, carpetas: originales}, null, 2);
+      const url = URL.createObjectURL(new Blob([contenido], {type:'application/json'}));
+      const enlace = document.createElement('a');
+      enlace.href = url; enlace.download = `respaldo_carpetas_${d.anio}_${String(d.mes).padStart(2,'0')}.json`;
+      document.body.appendChild(enlace); enlace.click(); enlace.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      if (!window.confirm(`Actualizar SOLO ${MESES[d.mes-1]} ${d.anio}?\n\nSe conservaran los IN y se escribiran OUT y CASH de 13 carpetas.\nCASH calculado: ${euros(revisado.cashCalculado ?? 0)}.\nSe ha preparado una descarga de respaldo.\n\nATENCION: el guardado directo no es una transaccion atomica.`)) {
+        setMensaje('Actualizacion cancelada. No se ha escrito nada.'); return;
+      }
+      for (const detalle of revisado.detalles) {
+        const c = detalle.carpeta;
+        const nuevoOut = cents(detalle.outOficial) / 100;
+        const nuevoCash = cents(detalle.cashEsperado!) / 100;
+        const {data, error: fallo} = await supabase.from('carpetas')
+          .update({out_amount:nuevoOut,cash:nuevoCash})
+          .eq('id', c.id).eq('anio', d.anio).eq('mes', d.mes)
+          .eq('in_amount', c.in_amount).eq('out_amount', c.out_amount).eq('cash', c.cash)
+          .select('id,in_amount,out_amount,cash');
+        if (fallo || data?.length !== 1) throw new Error(`No se pudo guardar ${c.categoria}. Puede haber cambiado otro dato o faltan permisos.`);
+        escritos.push(c.id);
+        if (cents(Number(data[0].out_amount)) !== cents(nuevoOut) || cents(Number(data[0].cash)) !== cents(nuevoCash))
+          throw new Error(`La verificacion de ${c.categoria} no coincide.`);
+      }
+      await cargar();
+      setMensaje(`${MESES[d.mes-1]} ${d.anio}: actualizadas y comprobadas 13 carpetas. IN sin cambios. Los meses posteriores no se han modificado.`);
+    } catch (e) {
+      let restauradas = 0;
+      const fallos: string[] = [];
+      // Compensacion de los cambios completados, no equivale a transaccion.
+      for (const id of [...escritos].reverse()) {
+        const anterior = originales.find(c => c.id === id)!;
+        const {data,error:fallo} = await supabase.from('carpetas')
+          .update({out_amount:anterior.out_amount,cash:anterior.cash})
+          .eq('id',id).eq('anio',anterior.anio).eq('mes',anterior.mes)
+          .select('id');
+        if (fallo || data?.length !== 1) fallos.push(anterior.categoria);
+        else restauradas++;
+      }
+      await cargar();
+      setError(`${e instanceof Error ? e.message : 'Error inesperado.'} Restauradas: ${restauradas}/${escritos.length}. ${fallos.length ? 'URGENTE: revisar manualmente ' + fallos.join(', ') + ' con el respaldo descargado.' : 'Comprueba los datos antes de reintentar.'}`);
+    } finally { bloqueo.current = false; setGuardando(null); }
+  }
+  const visibles = useMemo(() => soloAlertas ? datos.filter(d => d.avisos.length) : datos, [datos, soloAlertas]);
   const alternar = (k: number) => setAbiertos(a => a.includes(k) ? a.filter(x => x !== k) : [...a, k]);
 
   // ============================================================
@@ -132,7 +206,7 @@ export default function AdminValidacion() {
   // ============================================================
   return <main style={{ color: '#0f172a', minWidth: 0 }}>
     <h1 style={{ fontSize: 26, fontWeight: 750 }}>Validacion de Carpetas</h1>
-    <p style={{ color: '#475569', fontSize: 13 }}>Validación por meses. La vista previa no modifica datos; fecha de referencia: fecha_valor.</p>
+    <p style={{ color: '#475569', fontSize: 13 }}>Validación mensual y actualización directa de OUT y CASH. IN manual intacto. Fecha de referencia: fecha_valor.</p>
     <section style={panel}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <button type="button" style={boton} onClick={() => void cargar()} disabled={cargando}>{cargando ? 'Comprobando...' : 'Volver a comprobar'}</button>
@@ -157,9 +231,10 @@ export default function AdminValidacion() {
           <strong style={{ color: d.avisos.length ? '#b45309' : '#15803d' }}>{d.avisos.length ? `${d.avisos.length} avisos` : 'Sin avisos'}</strong>
         </button>
         <div style={{display:'flex',justifyContent:'flex-end',marginTop:8}}>
-          <button type='button' style={{...boton,background:'#475569'}} disabled={cargando}
-            onClick={() => setMensaje(`Vista previa de ${MESES[d.mes-1]} ${d.anio}: OUT oficial ${euros(d.detalles.reduce((a,x)=>a+x.outOficial,0))}; CASH calculado ${d.cashCalculado===null?'no disponible':euros(d.cashCalculado)}. No se ha guardado nada. Para guardar las 13 carpetas juntas hace falta habilitar la operación transaccional en Supabase.`)}>
-            ACTUALIZAR (vista previa)
+          <button type="button" style={{...boton,background:'#047857'}}
+            disabled={cargando || guardando !== null || !!error || d.detalles.length !== 13 || d.cashCalculado === null}
+            onClick={() => void actualizarMes(d)}>
+            {guardando === d.clave ? 'GUARDANDO...' : 'ACTUALIZAR'}
           </button>
         </div>
         {abiertos.includes(d.clave) && <div style={{ marginTop: 15 }}>
@@ -181,7 +256,7 @@ export default function AdminValidacion() {
         </div>}
       </section>)}
     </div>
-    <p style={{ fontSize: 12, color: '#64748b' }}>Para julio de 2023 se usa CASH anterior = 0 € como has indicado. El cálculo mostrado usa el CASH guardado del mes anterior, no una cadena simulada. Aviso: diferencias de IN pueden reflejar repartos internos o fechas distintas. El saldo bancario de cierre no se infiere de movimientos sin orden intradia verificable. Ningun aviso corrige datos automaticamente.</p>
+    <p style={{ fontSize: 12, color: '#64748b' }}>Para julio de 2023 se usa CASH anterior = 0 € como has indicado. El cálculo mostrado usa el CASH guardado del mes anterior, no una cadena simulada. Aviso: diferencias de IN pueden reflejar repartos internos o fechas distintas. El saldo bancario de cierre no se infiere de movimientos sin orden intradia verificable. El boton actualiza solo el mes elegido. Las escrituras directas no son atomicas: conserva el respaldo descargado.</p>
   </main>;
 }
 // ============================================================
