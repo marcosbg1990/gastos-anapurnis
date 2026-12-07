@@ -9,7 +9,7 @@ import { supabase } from '../../lib/supabase';
 type Carpeta = { id: number; anio: number; mes: number; categoria: string; in_amount: number; out_amount: number; cash: number };
 type Oficial = { id: number; fecha_valor: string | null; importe: number | null; categoria: string | null; saldo_banco: number | null; estado_revision: string | null };
 type Detalle = { carpeta: Carpeta; outOficial: number; cashEsperado: number | null; diferenciaOut: number; diferenciaCash: number | null };
-type Mes = { clave: number; anio: number; mes: number; carpetas: Carpeta[]; detalles: Detalle[]; totalIn: number; totalOut: number; totalCash: number; ingresosBanco: number; diferenciaReparto: number; sinClasificar: number; sinFecha: number; diferenciaCash: number | null; diferenciaOut: number; saldoBanco: number | null; diferenciaBanco: number | null; avisos: string[] };
+type Mes = { clave: number; anio: number; mes: number; carpetas: Carpeta[]; detalles: Detalle[]; totalIn: number; totalOut: number; totalCash: number; ingresosBanco: number; gastosBanco: number; cashCalculado: number | null; diferenciaGastos: number; diferenciaReparto: number; sinClasificar: number; sinFecha: number; diferenciaCash: number | null; diferenciaOut: number; saldoBanco: number | null; diferenciaBanco: number | null; avisos: string[] };
 const LOTE = 500;
 const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const ORDEN = ['FIJOS','GENERAL','COMIDA','LARA_LUCA','HOGAR','OCIO','VIAJES','VEHÍCULOS','TECNOLOGÍA','ROPA','CAPRICHOS','FUTURO_LYL','AHORRO'];
@@ -63,12 +63,13 @@ function validar(carpetas: Carpeta[], oficiales: Oficial[]): Mes[] {
     const mov = movimientos.get(k) ?? [];
     const avisos: string[] = [];
     if (filas.length !== 13 || new Set(filas.map(c => c.categoria)).size !== 13 || ORDEN.some(c => !filas.some(f => f.categoria === c))) avisos.push('Faltan carpetas o hay categorias inesperadas.');
-    if (!prev.length) avisos.push('Sin mes anterior: saldo de apertura pendiente de validar.');
+    if (!prev.length && k !== claves[0]) avisos.push('Falta el mes anterior: revisar continuidad.');
     else if (prev.length !== 13) avisos.push('El mes anterior no tiene 13 carpetas.');
     const detalles = filas.map(c => {
       const outOficial = mov.filter(o => o.categoria === c.categoria).reduce((s, o) => s + Number(o.importe ?? 0), 0);
       const anterior = porCategoria.get(c.categoria);
-      const cashEsperado = anterior ? Number(anterior.cash) + Number(c.in_amount) + outOficial : null;
+      const base = anterior ? Number(anterior.cash) : k === claves[0] ? 0 : null;
+      const cashEsperado = base === null ? null : base + Number(c.in_amount) + outOficial;
       return { carpeta: c, outOficial, cashEsperado, diferenciaOut: Number(c.out_amount) - outOficial,
         diferenciaCash: cashEsperado === null ? null : Number(c.cash) - cashEsperado };
     }).sort((a, b) => ORDEN.indexOf(a.carpeta.categoria) - ORDEN.indexOf(b.carpeta.categoria));
@@ -76,6 +77,7 @@ function validar(carpetas: Carpeta[], oficiales: Oficial[]): Mes[] {
     const totalOut = filas.reduce((s, c) => s + Number(c.out_amount), 0);
     const totalCash = filas.reduce((s, c) => s + Number(c.cash), 0);
     const ingresosBanco = mov.filter(o => o.categoria === 'INGRESO').reduce((s, o) => s + Number(o.importe ?? 0), 0);
+    const gastosBanco = mov.filter(o => o.categoria !== 'INGRESO').reduce((s, o) => s + Number(o.importe ?? 0), 0);
     const sinClasificar = mov.filter(o => !o.categoria || (o.categoria !== 'INGRESO' && !ORDEN.includes(o.categoria))).length;
     const sinFecha = oficiales.filter(o => !fechaValida(o.fecha_valor)).length;
     if (sinClasificar) avisos.push(`${sinClasificar} movimientos sin categoria de carpeta valida.`);
@@ -90,7 +92,7 @@ function validar(carpetas: Carpeta[], oficiales: Oficial[]): Mes[] {
     if (diferenciaCash !== null && cents(diferenciaCash) !== 0) avisos.push('CASH guardado distinto del arrastre esperado.');
     if (cents(ingresosBanco - totalIn) !== 0) avisos.push('Ingresos bancarios y reparto IN no coinciden. Revisar traspasos y periodo.');
     resultado.push({ clave: k, anio, mes, carpetas: filas, detalles, totalIn, totalOut, totalCash,
-      ingresosBanco, diferenciaReparto: ingresosBanco - totalIn, sinClasificar, sinFecha,
+      ingresosBanco, gastosBanco, cashCalculado: detalles.every(d => d.cashEsperado !== null) ? detalles.reduce((s,d) => s + Number(d.cashEsperado),0) : null, diferenciaGastos: totalOut - gastosBanco, diferenciaReparto: ingresosBanco - totalIn, sinClasificar, sinFecha,
       diferenciaCash, diferenciaOut, saldoBanco, diferenciaBanco, avisos });
   }
   return resultado;
@@ -105,6 +107,8 @@ export default function AdminValidacion() {
   const [error, setError] = useState('');
   const [abiertos, setAbiertos] = useState<number[]>([]);
   const [soloAlertas, setSoloAlertas] = useState(false);
+  const [mesSeleccionado, setMesSeleccionado] = useState<number | null>(null);
+  const [mensaje, setMensaje] = useState('');
   const cargar = useCallback(async () => {
     setCargando(true); setError(''); setDatos([]);
     try {
@@ -131,8 +135,11 @@ export default function AdminValidacion() {
         <button type="button" style={boton} onClick={() => void cargar()} disabled={cargando}>{cargando ? 'Comprobando...' : 'Volver a comprobar'}</button>
         <label><input type="checkbox" checked={soloAlertas} onChange={e => setSoloAlertas(e.target.checked)} /> Solo meses con avisos</label>
         <strong>{datos.length} meses · {datos.filter(d => d.avisos.length).length} con avisos</strong>
+        <label>Mes para actualizar <select value={mesSeleccionado ?? ''} onChange={e=>setMesSeleccionado(e.target.value ? Number(e.target.value) : null)}><option value=''>Seleccionar mes</option>{datos.map(d=><option key={d.clave} value={d.clave}>{MESES[d.mes-1]} {d.anio}</option>)}</select></label>
+        <button type='button' style={{...boton,background:'#475569'}} disabled={mesSeleccionado===null || cargando} onClick={()=>setMensaje('Vista previa preparada para ' + String(mesSeleccionado) + '. El guardado de OUT y CASH hasta el ultimo mes necesita una transaccion atomica de Supabase; no se ha escrito ningun dato.')}>ACTUALIZAR (vista previa)</button>
       </div>
     </section>
+    {mensaje && <p role='status' style={panel}>{mensaje}</p>}
     {error && <p role="alert" style={{ ...panel, color: '#991b1b', background: '#fee2e2' }}>{error}</p>}
     {!cargando && !error && datos.length === 0 && <p>No hay carpetas registradas.</p>}
     <div style={{ display: 'grid', gap: 9 }}>
@@ -140,7 +147,11 @@ export default function AdminValidacion() {
         <button type="button" onClick={() => alternar(d.clave)} aria-expanded={abiertos.includes(d.clave)}
           style={{ display: 'flex', width: '100%', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'left', color: '#0f172a' }}>
           <strong>{abiertos.includes(d.clave) ? '▼' : '▶'} {MESES[d.mes - 1]} {d.anio}</strong>
-          <span>IN: {euros(d.totalIn)} · OUT: {euros(d.totalOut)} · CASH: {euros(d.totalCash)}</span>
+          <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(190px,1fr))',gap:8,width:'100%'}}>
+            <div style={{...caja,background:'#dcfce7',color:'#14532d'}}>IN CARPETAS: {euros(d.totalIn)}<br/>INGRESOS BANCO: {euros(d.ingresosBanco)}<strong>DIF.: {euros(d.diferenciaReparto)}</strong></div>
+            <div style={{...caja,background:'#fee2e2',color:'#7f1d1d'}}>OUT CARPETAS: {euros(d.totalOut)}<br/>GASTOS BANCO: {euros(d.gastosBanco)}<strong>DIF.: {euros(d.diferenciaGastos)}</strong></div>
+            <div style={{...caja,background:'#dbeafe',color:'#1e3a8a'}}>CASH ACTUAL: {euros(d.totalCash)}<strong>CASH CALCULADO: {d.cashCalculado === null ? 'No calculable' : euros(d.cashCalculado)}</strong></div>
+          </div>
           <strong style={{ color: d.avisos.length ? '#b45309' : '#15803d' }}>{d.avisos.length ? `${d.avisos.length} avisos` : 'Sin avisos'}</strong>
         </button>
         {abiertos.includes(d.clave) && <div style={{ marginTop: 15 }}>
@@ -162,7 +173,7 @@ export default function AdminValidacion() {
         </div>}
       </section>)}
     </div>
-    <p style={{ fontSize: 12, color: '#64748b' }}>Aviso: diferencias de IN pueden reflejar repartos internos o fechas distintas. El primer mes requiere un saldo de apertura. El saldo bancario de cierre no se infiere de movimientos sin orden intradia verificable. Ningun aviso corrige datos automaticamente.</p>
+    <p style={{ fontSize: 12, color: '#64748b' }}>Para julio de 2023 se usa CASH anterior = 0 € como has indicado. El cálculo mostrado usa el CASH guardado del mes anterior, no una cadena simulada. Aviso: diferencias de IN pueden reflejar repartos internos o fechas distintas. El saldo bancario de cierre no se infiere de movimientos sin orden intradia verificable. Ningun aviso corrige datos automaticamente.</p>
   </main>;
 }
 // ============================================================
