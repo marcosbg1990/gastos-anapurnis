@@ -1,9 +1,6 @@
 'use client';
-
 // ============================================================
 // SECCION 1. IMPORTACIONES, TIPOS Y CONFIGURACION
-// Sustituye por completo el importador anterior.
-// Solo escribe movimientos bancarios en gastos_oficiales.
 // ============================================================
 import { useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, CSSProperties } from 'react';
@@ -19,24 +16,32 @@ type Oficial = Banco & { id: number; gasto_manual_id: number | null; identificad
 type Regla = { id: number; patron: string; categoria: string; subcategoria: string; descripcion: string | null; prioridad: number | null; activa: boolean | null };
 type Categoria = { categoria: string; activa: boolean | null };
 type Subcategoria = { categoria: string; subcategoria: string; activa: boolean | null };
-type Estado = 'verde' | 'amarillo' | 'rojo' | 'gris' | 'naranja';
-type Fila = Banco & {
-  filaExcel: number; clave: string; categoria: string; subcategoria: string; descripcion: string;
-  metodo: string; manualId: number | null; candidatos: Manual[]; reglas: Regla[];
-  duplicadoId: number | null; conflicto: boolean; excluida: boolean; guardada: boolean;
-  decision: boolean; aviso: string;
+type Estado = 'verde' | 'amarillo' | 'rojo' | 'naranja' | 'gris';
+type BancoExcel = Banco & { filaExcel: number; clave: string };
+type Fila = BancoExcel & {
+  categoria: string; subcategoria: string; descripcion: string; metodo: string;
+  manualId: number | null; candidatos: Manual[]; reglas: Regla[];
+  duplicadoId: number | null; conflicto: boolean; excluida: boolean;
+  guardada: boolean; decision: boolean; aviso: string;
 };
 const LOTE = 500;
 
 // ============================================================
-// SECCION 2. NORMALIZACION Y VALIDACION DE DATOS BANCARIOS
-// IMPORTANTE: fecha_valor NO participa en el identificador.
-// El saldo y el importe se convierten a centimos exactos.
+// SECCION 2. NORMALIZACION, FECHAS Y SHA-256
+// IMPORTANTE: los seis campos y su serializacion deben ser
+// identicos a la consulta SQL de migracion incluida aparte.
 // ============================================================
 function texto(v: unknown): string { return v == null ? '' : String(v).trim(); }
-function normalizar(v: unknown): string { return texto(v).normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleUpperCase('es'); }
+function normalizar(v: unknown): string {
+  return texto(v).normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleUpperCase('es');
+}
+function normalizarSHA(v: unknown): string {
+  return texto(v).replace(/\s+/g, ' ').toUpperCase();
+}
 function centimos(n: number): number { return Math.round(n * 100); }
-function dinero(n: number): string { return n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; }
+function dinero(n: number): string {
+  return n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+}
 function fechaValida(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const [y, m, d] = s.split('-').map(Number);
@@ -58,28 +63,39 @@ function numero(v: unknown): number {
   if (typeof v === 'number') return v;
   const s = texto(v).replace(/\s/g, '');
   if (!s) return NaN;
-  const normal = s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s;
-  return Number(normal);
+  return Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s);
 }
-function claveBanco(b: Banco): string {
-  // JSON conserva los limites de cada campo y evita concatenaciones ambiguas.
-  return JSON.stringify([b.fecha_operacion, centimos(b.importe), normalizar(b.concepto),
-    normalizar(b.descripcion_banco), normalizar(b.referencia), centimos(b.saldo_banco)]);
+function datosParaSHA(b: Banco): string {
+  const campos = [
+    b.fecha_operacion || '', normalizarSHA(b.concepto),
+    normalizarSHA(b.descripcion_banco), normalizarSHA(b.referencia),
+    Number.isFinite(b.importe) ? b.importe.toFixed(2) : '',
+    Number.isFinite(b.saldo_banco) ? b.saldo_banco.toFixed(2) : '',
+  ];
+  // PostgreSQL json_build_array(text...)::text utiliza coma + espacio.
+  return '[' + campos.map(x => JSON.stringify(x)).join(', ') + ']';
+}
+async function generarSHA256(b: Banco): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error('SHA-256 requiere HTTPS o localhost.');
+  const bytes = new TextEncoder().encode(datosParaSHA(b));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
 }
 function dias(a: string, b: string): number {
-  const da = Date.parse(`${a}T00:00:00Z`), db = Date.parse(`${b}T00:00:00Z`);
-  return Math.abs(da - db) / 86400000;
+  return Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000;
 }
 function mensajeError(e: unknown): string { return e instanceof Error ? e.message : 'Error desconocido.'; }
 
 // ============================================================
-// SECCION 3. LECTURA COMPLETA DE LAS TABLAS DE SUPABASE
-// Si una consulta falla, NO se habilita la importacion parcial.
+// SECCION 3. LECTURA PAGINADA COMPLETA DE SUPABASE
 // ============================================================
-async function leerTodo<T>(tabla: 'gastos' | 'gastos_oficiales' | 'conceptos_recurrentes' | 'categorias_carpetas' | 'subcategorias_carpetas'): Promise<T[]> {
+type Tabla = 'gastos' | 'gastos_oficiales' | 'conceptos_recurrentes' | 'categorias_carpetas' | 'subcategorias_carpetas';
+async function leerTodo<T>(tabla: Tabla): Promise<T[]> {
   const acumulado: T[] = [];
   for (let desde = 0; ; desde += LOTE) {
-    const { data, error } = await supabase.from(tabla).select('*').order(tabla === 'categorias_carpetas' ? 'categoria' : 'id', { ascending: true }).range(desde, desde + LOTE - 1);
+    const { data, error } = await supabase.from(tabla).select('*')
+      .order(tabla === 'categorias_carpetas' ? 'categoria' : 'id', { ascending: true })
+      .range(desde, desde + LOTE - 1);
     if (error) throw new Error(`No se pudo leer ${tabla}: ${error.message}`);
     const bloque = (data ?? []) as T[];
     acumulado.push(...bloque);
@@ -89,58 +105,66 @@ async function leerTodo<T>(tabla: 'gastos' | 'gastos_oficiales' | 'conceptos_rec
 }
 
 // ============================================================
-// SECCION 4. ANALISIS DE COINCIDENCIAS Y DUPLICADOS
-// Una misma referencia NO implica que dos operaciones sean iguales.
-// Dos filas con la misma clave completa requieren revision si
-// no hay evidencia suficiente para distinguirlas.
+// SECCION 4. DUPLICADOS SHA-256 Y CONCILIACION MANUAL
+// El identificador bancario es la comprobacion principal.
+// Para historicos de formato diferente, fecha+importe+saldo
+// es una ALERTA de revision, nunca un duplicado automatico.
 // ============================================================
-function analizar(bancos: (Banco & { filaExcel: number })[], manuales: Manual[], oficiales: Oficial[], reglas: Regla[]): Fila[] {
-  const existentes = new Map<string, Oficial[]>();
+function candidatosHistoricos(b: Banco, oficiales: Oficial[]): Oficial[] {
+  return oficiales.filter(o => o.fecha_operacion === b.fecha_operacion &&
+    Number.isFinite(Number(o.importe)) && Number.isFinite(Number(o.saldo_banco)) &&
+    centimos(Number(o.importe)) === centimos(b.importe) &&
+    centimos(Number(o.saldo_banco)) === centimos(b.saldo_banco));
+}
+function analizar(bancos: BancoExcel[], manuales: Manual[], oficiales: Oficial[], reglas: Regla[]): Fila[] {
+  const porHash = new Map<string, Oficial[]>();
   const vinculados = new Set(oficiales.filter(o => o.gasto_manual_id != null).map(o => Number(o.gasto_manual_id)));
   for (const o of oficiales) {
-    if (!fechaValida(o.fecha_operacion) || !Number.isFinite(Number(o.importe)) || !Number.isFinite(Number(o.saldo_banco))) continue;
-    const k = claveBanco({ ...o, importe: Number(o.importe), saldo_banco: Number(o.saldo_banco) });
-    existentes.set(k, [...(existentes.get(k) ?? []), o]);
+    const k = (o.identificador_bancario ?? '').toLowerCase();
+    if (/^[0-9a-f]{64}$/.test(k)) porHash.set(k, [...(porHash.get(k) ?? []), o]);
   }
   const grupos = new Map<string, number>();
-  for (const b of bancos) grupos.set(claveBanco(b), (grupos.get(claveBanco(b)) ?? 0) + 1);
+  for (const b of bancos) grupos.set(b.clave, (grupos.get(b.clave) ?? 0) + 1);
   const propuestas = bancos.map(b => {
-    const clave = claveBanco(b);
-    const duplicados = existentes.get(clave) ?? [];
+    const duplicados = porHash.get(b.clave) ?? [];
+    const posibleHistorico = duplicados.length ? [] : candidatosHistoricos(b, oficiales);
+    const conflicto = (grupos.get(b.clave) ?? 0) > 1 || duplicados.length > 1 || posibleHistorico.length > 0;
     const candidatos = manuales.filter(m => !vinculados.has(m.id) && fechaValida(m.Fecha ?? '') &&
-      Number.isFinite(Number(m.Importe)) && centimos(Number(m.Importe)) === centimos(b.importe) &&
-      dias(m.Fecha!, b.fecha_operacion) <= 7).sort((a, c) => dias(a.Fecha!, b.fecha_operacion) - dias(c.Fecha!, b.fecha_operacion));
+      m.Importe != null && Number.isFinite(Number(m.Importe)) &&
+      centimos(Number(m.Importe)) === centimos(b.importe) && dias(m.Fecha!, b.fecha_operacion) <= 7)
+      .sort((a, c) => dias(a.Fecha!, b.fecha_operacion) - dias(c.Fecha!, b.fecha_operacion));
     const coincidencias = reglas.filter(r => r.activa !== false && normalizar(r.patron) &&
       `${normalizar(b.concepto)} ${normalizar(b.descripcion_banco)}`.includes(normalizar(r.patron)))
       .sort((a, c) => Number(a.prioridad ?? 100) - Number(c.prioridad ?? 100));
-    const ambigua = candidatos.length > 1 || (candidatos.length === 0 && coincidencias.length > 1);
-    const regla = coincidencias.length === 1 && candidatos.length === 0 ? coincidencias[0] : null;
-    // Prioridad: un unico gasto manual libre, aunque tambien exista una regla recurrente.
+    const ambigua = candidatos.length > 1 || (candidatos.length === 0 && coincidencias.length > 1) ||
+      (candidatos.length > 0 && coincidencias.length > 0);
     const manual = candidatos.length === 1 ? candidatos[0] : null;
-    const conflicto = (grupos.get(clave) ?? 0) > 1;
+    const regla = coincidencias.length === 1 && candidatos.length === 0 ? coincidencias[0] : null;
+    const aviso = duplicados.length ? `Duplicado oficial #${duplicados[0].id}` :
+      posibleHistorico.length ? `Posible histórico #${posibleHistorico.map(o => o.id).join(', #')}: misma fecha, importe y saldo. Revisar antes de importar.` :
+      (grupos.get(b.clave) ?? 0) > 1 ? 'Huella repetida dentro del Excel. Revisar.' :
+      ambigua ? 'Selecciona la propuesta adecuada.' : '';
     return {
-      ...b, clave, categoria: manual?.Categoria ?? regla?.categoria ?? '',
+      ...b, categoria: manual?.Categoria ?? regla?.categoria ?? '',
       subcategoria: manual?.Subcategoria ?? regla?.subcategoria ?? '',
       descripcion: manual?.Descripcion ?? regla?.descripcion ?? '',
       metodo: manual ? `Manual #${manual.id}` : regla ? `Recurrente #${regla.id}` : 'Sin clasificar',
       manualId: manual?.id ?? null, candidatos, reglas: coincidencias,
-      duplicadoId: duplicados.length ? duplicados[0].id : null, conflicto,
-      excluida: false, guardada: false, decision: !ambigua,
-      aviso: conflicto ? 'Varias filas del Excel tienen la misma identidad bancaria. Revisar.' :
-        duplicados.length ? `Ya existe el oficial #${duplicados[0].id}` : ambigua ? 'Selecciona la propuesta adecuada.' : '',
+      duplicadoId: duplicados.length ? duplicados[0].id : null,
+      conflicto, excluida: false, guardada: false, decision: !ambigua,
+      aviso,
     };
   });
-  // Si dos movimientos distintos pretenden usar el mismo gasto manual,
-  // ninguno queda elegido automaticamente: el usuario decide.
   const uso = new Map<number, number>();
   for (const f of propuestas) if (f.manualId != null) uso.set(f.manualId, (uso.get(f.manualId) ?? 0) + 1);
   return propuestas.map(f => f.manualId != null && (uso.get(f.manualId) ?? 0) > 1
-    ? { ...f, manualId: null, metodo: 'Sin clasificar', categoria: '', subcategoria: '', descripcion: '', decision: false, aviso: 'El mismo gasto manual coincide con varios movimientos bancarios. Selecciona uno.' }
+    ? { ...f, manualId: null, metodo: 'Sin clasificar', categoria: '', subcategoria: '', descripcion: '',
+        decision: false, aviso: 'El mismo gasto manual coincide con varias filas. Selecciona uno.' }
     : f);
 }
 
 // ============================================================
-// SECCION 5. COMPONENTE, ESTADO Y REGLAS DE COLOR
+// SECCION 5. ESTADOS, COLORES Y VALIDACION DE CLASIFICACION
 // ============================================================
 export default function AdminImportar() {
   const [filas, setFilas] = useState<Fila[]>([]);
@@ -157,14 +181,16 @@ export default function AdminImportar() {
       subcategorias.some(s => s.categoria === f.categoria && s.subcategoria === f.subcategoria && s.activa !== false);
   }
   function estado(f: Fila): Estado {
-    if (f.duplicadoId != null || f.guardada || f.excluida) return 'gris';
+    if (f.duplicadoId != null) return 'rojo';
+    if (f.guardada || f.excluida) return 'gris';
     if (f.conflicto || !f.decision) return 'amarillo';
-    if (!clasificacionValida(f)) return 'rojo';
-    if (f.metodo === 'Sin clasificar') return 'naranja';
-    return 'verde';
+    if (f.candidatos.length > 0) return 'amarillo';
+    if (f.metodo.startsWith('Recurrente')) return 'verde';
+    return 'naranja';
   }
   function validaParaGuardar(f: Fila): boolean {
-    return !f.guardada && !f.excluida && f.duplicadoId == null && !f.conflicto && f.decision && clasificacionValida(f);
+    return !f.guardada && !f.excluida && f.duplicadoId == null && !f.conflicto &&
+      f.decision && clasificacionValida(f);
   }
   const resumen = useMemo(() => ({
     total: filas.length, validos: filas.filter(validaParaGuardar).length,
@@ -178,8 +204,7 @@ export default function AdminImportar() {
   }
 
   // ============================================================
-  // SECCION 6. CARGA DEL EXCEL Y COMPARACION CON SUPABASE
-  // Se localizan encabezados por nombre, no por posicion fija.
+  // SECCION 6. LECTURA DE EXCEL, GENERACION SHA Y COMPARACION
   // ============================================================
   async function cargarExcel(e: ChangeEvent<HTMLInputElement>) {
     const archivo = e.target.files?.[0];
@@ -194,21 +219,22 @@ export default function AdminImportar() {
       const normalCabecera = (v: unknown) => normalizar(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z]/g, '');
       const nombres = ['FECHAOPER', 'FECHAVALOR', 'CONCEPTO', 'DESCRIPCION', 'REFERENCIA', 'IMPORTE', 'SALDO'];
       const cabecera = matriz.findIndex(f => nombres.every(n => f.some(c => normalCabecera(c) === n)));
-      if (cabecera < 0) throw new Error('No se encontraron las columnas Fecha Oper, Fecha Valor, Concepto, Descripción, Referencia, Importe y Saldo.');
+      if (cabecera < 0) throw new Error('No se encontraron las siete columnas bancarias de Ibercaja.');
       const indices = nombres.map(n => matriz[cabecera].findIndex(c => normalCabecera(c) === n));
-      const bancos: (Banco & { filaExcel: number })[] = [];
+      const bancos: BancoExcel[] = [];
       for (let i = cabecera + 1; i < matriz.length; i++) {
         const row = matriz[i];
         if (!row || row.every(c => texto(c) === '')) continue;
         const [op, val, con, des, ref, imp, sal] = indices.map(j => row[j]);
-        const b = { filaExcel: i + 1, fecha_operacion: fechaSQL(op), fecha_valor: fechaSQL(val),
+        const b: Banco = { fecha_operacion: fechaSQL(op), fecha_valor: fechaSQL(val),
           concepto: texto(con), descripcion_banco: texto(des), referencia: texto(ref),
           importe: numero(imp), saldo_banco: numero(sal) };
         if (!fechaValida(b.fecha_operacion) || (b.fecha_valor && !fechaValida(b.fecha_valor)) ||
           !Number.isFinite(b.importe) || !Number.isFinite(b.saldo_banco) ||
           Math.abs(b.importe * 100 - Math.round(b.importe * 100)) > 1e-6 ||
-          !b.concepto) throw new Error(`Datos bancarios incompletos o inválidos en fila ${i + 1}. No se importa nada.`);
-        bancos.push(b);
+          Math.abs(b.saldo_banco * 100 - Math.round(b.saldo_banco * 100)) > 1e-6 ||
+          !b.concepto) throw new Error(`Datos bancarios inválidos en fila ${i + 1}.`);
+        bancos.push({ ...b, filaExcel: i + 1, clave: await generarSHA256(b) });
       }
       if (!bancos.length) throw new Error('No hay movimientos en el Excel.');
       const [manuales, oficiales, reglas, cats, subs] = await Promise.all([
@@ -218,14 +244,13 @@ export default function AdminImportar() {
       ]);
       setCategorias(cats); setSubcategorias(subs);
       setFilas(analizar(bancos, manuales, oficiales, reglas));
-      setMensaje('Análisis terminado. Revisa las filas antes de guardar.');
+      setMensaje('Análisis SHA-256 terminado. Revisa las filas antes de guardar.');
     } catch (err) { setError(mensajeError(err)); setFilas([]); }
     finally { bloqueo.current = false; setCargando(false); }
   }
 
   // ============================================================
-  // SECCION 7. RESOLUCION MANUAL DE COINCIDENCIAS
-  // Un gasto manual solo puede asignarse a una fila del lote.
+  // SECCION 7. ELECCION DE GASTO MANUAL O REGLA RECURRENTE
   // ============================================================
   function usarManual(f: Fila, id: number) {
     if (filas.some(o => o.filaExcel !== f.filaExcel && !o.excluida && o.manualId === id)) {
@@ -234,119 +259,130 @@ export default function AdminImportar() {
     const m = f.candidatos.find(c => c.id === id);
     if (!m) return;
     actualizarFila(f.filaExcel, { categoria: m.Categoria ?? '', subcategoria: m.Subcategoria ?? '',
-      descripcion: m.Descripcion ?? '', manualId: id, metodo: `Manual #${id}`, decision: true, aviso: '' });
+      descripcion: m.Descripcion ?? '', manualId: id, metodo: `Manual #${id}`, decision: true });
     setError('');
   }
   function usarRegla(f: Fila, id: number) {
     const r = f.reglas.find(c => c.id === id);
     if (!r) return;
     actualizarFila(f.filaExcel, { categoria: r.categoria, subcategoria: r.subcategoria,
-      descripcion: r.descripcion ?? '', manualId: null, metodo: `Recurrente #${id}`, decision: true, aviso: '' });
+      descripcion: r.descripcion ?? '', manualId: null, metodo: `Recurrente #${id}`, decision: true });
   }
   function sinManual(f: Fila) {
     actualizarFila(f.filaExcel, { manualId: null, metodo: 'Manual (sin vínculo)', decision: true,
-      aviso: 'Clasificación elegida manualmente. Comprueba categoría y subcategoría.' });
+      aviso: f.conflicto ? f.aviso : 'Clasificación elegida manualmente. Comprueba categoría y subcategoría.' });
   }
 
   // ============================================================
-  // SECCION 8. GUARDADO CONTROLADO DE MOVIMIENTOS VALIDOS
-  // Recomprueba duplicados y vínculos inmediatamente antes de insertar.
-  // ATENCION: para evitar carreras entre sesiones se necesita además
-  // una restriccion UNIQUE sobre identificador_bancario en PostgreSQL.
-  // Esta pantalla NO crea ni modifica restricciones de Supabase.
+  // SECCION 8. GUARDADO CON RECONSULTA POR IDENTIFICADOR BANCARIO
+  // La restriccion UNIQUE de PostgreSQL impide carreras simultaneas.
   // ============================================================
   async function guardarGastos() {
     if (bloqueo.current) return;
     const elegibles = filas.filter(validaParaGuardar);
     if (!elegibles.length) { setError('No hay movimientos válidos para guardar.'); return; }
-    const pendientesPrevios = filas.filter(f => !f.guardada && f.duplicadoId == null && !validaParaGuardar(f));
-    if (!window.confirm(`Se intentarán guardar ${elegibles.length} movimientos válidos. ${pendientesPrevios.length ? `⚠️ ATENCIÓN: ${pendientesPrevios.length} movimientos del extracto seguirán pendientes de importar. ` : ''}¿Continuar?`)) return;
+    const pendientes = filas.filter(f => !f.guardada && !f.excluida && f.duplicadoId == null && !validaParaGuardar(f)).length;
+    if (!window.confirm(`Se guardarán hasta ${elegibles.length} movimientos. ${pendientes} quedarán pendientes. ¿Continuar?`)) return;
     bloqueo.current = true; setGuardando(true); setError(''); setMensaje('');
     let guardados = 0, omitidos = 0;
     try {
       const oficiales = await leerTodo<Oficial>('gastos_oficiales');
-      const claves = new Set(oficiales.filter(o => fechaValida(o.fecha_operacion) && Number.isFinite(Number(o.importe)) && Number.isFinite(Number(o.saldo_banco)))
-        .map(o => claveBanco({ ...o, importe: Number(o.importe), saldo_banco: Number(o.saldo_banco) })));
-      const manualesVinculados = new Set(oficiales.filter(o => o.gasto_manual_id != null).map(o => Number(o.gasto_manual_id)));
+      const claves = new Set(oficiales.map(o => (o.identificador_bancario ?? '').toLowerCase()));
+      const vinculados = new Set(oficiales.filter(o => o.gasto_manual_id != null).map(o => Number(o.gasto_manual_id)));
       const usados = new Set<number>();
       for (const f of elegibles) {
-        if (claves.has(f.clave) || (f.manualId != null && (manualesVinculados.has(f.manualId) || usados.has(f.manualId)))) {
-          omitidos++; actualizarFila(f.filaExcel, { conflicto: true, aviso: 'Conflicto detectado al guardar. Revisa este movimiento.' }); continue;
+        if (claves.has(f.clave)) {
+          omitidos++; actualizarFila(f.filaExcel, { conflicto: true, aviso: 'Identificador bancario ya existente.' }); continue;
         }
-        // Reconsulta individual para reducir el riesgo de cambios simultáneos.
-        const { data: posible, error: fallo } = await supabase.from('gastos_oficiales')
-          .select('id,fecha_operacion,concepto,descripcion_banco,referencia,importe,saldo_banco,gasto_manual_id')
-          .eq('fecha_operacion', f.fecha_operacion).eq('importe', f.importe);
-        if (fallo) throw new Error('No se pudo verificar duplicados. Guardado detenido.');
-        const repetido = (posible ?? []).find(o => Number.isFinite(Number(o.saldo_banco)) &&
-          claveBanco({ fecha_operacion: o.fecha_operacion, fecha_valor: '', concepto: o.concepto,
-            descripcion_banco: o.descripcion_banco, referencia: o.referencia,
-            importe: Number(o.importe), saldo_banco: Number(o.saldo_banco) }) === f.clave);
-        if (repetido) {
-          omitidos++; claves.add(f.clave); actualizarFila(f.filaExcel, { duplicadoId: repetido.id, aviso: `Duplicado oficial #${repetido.id}` }); continue;
+        if (f.manualId != null && (vinculados.has(f.manualId) || usados.has(f.manualId))) {
+          omitidos++; actualizarFila(f.filaExcel, { conflicto: true, aviso: 'Gasto manual ya vinculado.' }); continue;
+        }
+        // Compatibilidad con historicos cuyo SHA no coincide por diferencias de origen.
+        const { data: parecidos, error: ep } = await supabase.from('gastos_oficiales')
+          .select('id,importe,saldo_banco').eq('fecha_operacion', f.fecha_operacion)
+          .eq('importe', f.importe).eq('saldo_banco', f.saldo_banco);
+        if (ep) throw new Error('No se pudieron revisar los movimientos históricos.');
+        if ((parecidos ?? []).length) {
+          omitidos++; actualizarFila(f.filaExcel, { conflicto: true,
+            aviso: 'Posible histórico con misma fecha, importe y saldo. Revisar manualmente.' }); continue;
+        }
+        const { data: duplicado, error: ed } = await supabase.from('gastos_oficiales')
+          .select('id').eq('identificador_bancario', f.clave).limit(1);
+        if (ed) throw new Error('No se pudo comprobar el identificador bancario.');
+        if (duplicado?.length) {
+          omitidos++; claves.add(f.clave);
+          actualizarFila(f.filaExcel, { duplicadoId: duplicado[0].id, aviso: `Duplicado oficial #${duplicado[0].id}` });
+          continue;
         }
         if (f.manualId != null) {
-          const { data: rel, error: er } = await supabase.from('gastos_oficiales').select('id').eq('gasto_manual_id', f.manualId).limit(1);
-          if (er) throw new Error('No se pudo comprobar un vínculo manual. Guardado detenido.');
-          if (rel?.length) { omitidos++; actualizarFila(f.filaExcel, { conflicto: true, aviso: 'El gasto manual ya está vinculado.' }); continue; }
+          const { data: rel, error: er } = await supabase.from('gastos_oficiales')
+            .select('id').eq('gasto_manual_id', f.manualId).limit(1);
+          if (er) throw new Error('No se pudo verificar el vínculo manual.');
+          if (rel?.length) { omitidos++; actualizarFila(f.filaExcel, { conflicto: true, aviso: 'Gasto manual ya vinculado.' }); continue; }
         }
         const payload = {
-          fecha_operacion: f.fecha_operacion, fecha_valor: f.fecha_valor || null, concepto: f.concepto,
-          descripcion_banco: f.descripcion_banco, referencia: f.referencia || null,
-          importe: f.importe, saldo_banco: f.saldo_banco, categoria: f.categoria,
-          subcategoria: f.subcategoria, descripcion: f.descripcion.trim(), gasto_manual_id: f.manualId,
-          identificador_bancario: f.clave, estado_revision: 'revisado',
+          fecha_operacion: f.fecha_operacion, fecha_valor: f.fecha_valor || null,
+          concepto: f.concepto, descripcion_banco: f.descripcion_banco,
+          referencia: f.referencia || null, importe: f.importe, saldo_banco: f.saldo_banco,
+          categoria: f.categoria, subcategoria: f.subcategoria, descripcion: f.descripcion.trim(),
+          gasto_manual_id: f.manualId, identificador_bancario: f.clave, estado_revision: 'revisado',
         };
         const { data, error: insertError } = await supabase.from('gastos_oficiales').insert(payload).select('id');
-        if (insertError || data?.length !== 1) throw new Error(`Guardado detenido en fila ${f.filaExcel}. Comprueba Supabase antes de reintentar.`);
+        if (insertError?.code === '23505') {
+          omitidos++; actualizarFila(f.filaExcel, { conflicto: true, aviso: 'Duplicado o vínculo detectado por Supabase.' }); continue;
+        }
+        if (insertError || data?.length !== 1) throw new Error(`Error al guardar fila ${f.filaExcel}. Revisa Supabase antes de repetir.`);
         guardados++; claves.add(f.clave);
         if (f.manualId != null) usados.add(f.manualId);
         actualizarFila(f.filaExcel, { guardada: true, aviso: `Guardado como oficial #${data[0].id}` });
       }
-      // Se calcula con el resultado de este guardado, sin depender de setState asincrono.
-      const restantes = pendientesPrevios.length + elegibles.length - guardados;
-      setMensaje(`Guardados: ${guardados}. Omitidos por conflicto: ${omitidos}. ${restantes ? `⚠️ ATENCIÓN: quedan al menos ${restantes} movimientos sin importar. Revisa las filas pendientes antes de cerrar.` : 'Todos los movimientos procesables han sido atendidos.'}`);
-    } catch (err) { setError(`${mensajeError(err)} Se guardaron ${guardados} antes del error; no repitas sin volver a analizar.`); }
-    finally { bloqueo.current = false; setGuardando(false); }
+      setMensaje(`Guardados: ${guardados}. Omitidos: ${omitidos}. Pendientes previos: ${pendientes}.`);
+    } catch (err) {
+      setError(`${mensajeError(err)} Se guardaron ${guardados} antes del error. Vuelve a cargar el Excel antes de reintentar.`);
+    } finally { bloqueo.current = false; setGuardando(false); }
   }
 
   // ============================================================
-  // SECCION 9. EXPORTACION DE LA VISTA PREVIA
-  // Se conserva la exportacion existente, incluyendo el metodo.
+  // SECCION 9. EXPORTACION DE REVISION Y DIAGNOSTICO SHA
   // ============================================================
   function exportarExcel() {
     if (!filas.length) return;
-    const datos = filas.map(f => ({ FilaExcel: f.filaExcel, Estado: ({ verde: 'Clasificación segura', amarillo: 'Coincidencia ambigua', rojo: 'Faltan datos obligatorios', gris: 'Duplicado confirmado / excluido', naranja: 'Sin coincidencia' } as Record<Estado, string>)[estado(f)], Metodo: f.metodo,
-      FechaOperacion: f.fecha_operacion, FechaValor: f.fecha_valor, Concepto: f.concepto,
-      DescripcionBanco: f.descripcion_banco, Referencia: f.referencia,
-      Importe: f.importe, Saldo: f.saldo_banco, Categoria: f.categoria,
-      Subcategoria: f.subcategoria, Descripcion: f.descripcion, GastoManualID: f.manualId ?? '', Aviso: f.aviso }));
+    const datos = filas.map(f => ({
+      FilaExcel: f.filaExcel, Estado: estado(f), Metodo: f.metodo,
+      FechaOperacion: f.fecha_operacion, FechaValor: f.fecha_valor,
+      Concepto: f.concepto, DescripcionBanco: f.descripcion_banco,
+      Referencia: f.referencia, Importe: f.importe, Saldo: f.saldo_banco,
+      IdentificadorBancario: f.clave, Categoria: f.categoria,
+      Subcategoria: f.subcategoria, Descripcion: f.descripcion,
+      GastoManualID: f.manualId ?? '', Aviso: f.aviso,
+    }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(datos), 'Revision');
     XLSX.writeFile(wb, 'Revision_Importacion_Anapurnis.xlsx');
   }
 
   // ============================================================
-  // SECCION 10. PANTALLA DE REVISION Y EDICION
-  // Los datos originales bancarios no son editables.
+  // SECCION 10. PANTALLA DE REVISION, EDICION Y GUARDADO
   // ============================================================
-  // Etiquetas visibles: nunca mostrar solo el nombre del color.
   const etiquetas: Record<Estado, string> = {
-    verde: '🟢 Clasificación segura',
-    amarillo: '🟡 Coincidencia ambigua',
-    rojo: '🔴 Faltan datos obligatorios',
-    gris: '⚪ Duplicado confirmado / excluido',
-    naranja: '🟠 Sin coincidencia',
+    verde: '🟢 Regla recurrente', amarillo: '🟡 Coincidencia / revisión',
+    rojo: '🔴 Duplicado oficial', naranja: '🟠 Sin coincidencia', gris: '⚪ Guardado / excluido',
   };
-  const colores: Record<Estado, string> = { verde: '#dcfce7', amarillo: '#fef9c3', rojo: '#fee2e2', gris: '#e2e8f0', naranja: '#ffedd5' };
+  const colores: Record<Estado, string> = {
+    verde: '#dcfce7', amarillo: '#fef9c3', rojo: '#fee2e2',
+    naranja: '#ffedd5', gris: '#e2e8f0',
+  };
   return <main style={{ color: '#0f172a', minWidth: 0 }}>
     <h1 style={{ fontSize: 25, fontWeight: 750 }}>Importación bancaria inteligente</h1>
-    <p style={{ fontSize: 13, color: '#475569' }}>Primero revisa todo el extracto. Solo se guardarán movimientos válidos en gastos_oficiales.</p>
+    <p style={{ fontSize: 13, color: '#475569' }}>Identificación SHA-256 y revisión de movimientos antes del guardado.</p>
     <div style={panel}>
       <label style={{ display: 'block', fontWeight: 700 }}>Seleccionar Excel bancario (.xlsx / .xls)
-        <input type="file" accept=".xlsx,.xls" disabled={cargando || guardando} onChange={e => void cargarExcel(e)} style={{ display: 'block', marginTop: 8 }} />
+        <input type="file" accept=".xlsx,.xls" disabled={cargando || guardando}
+          onChange={e => void cargarExcel(e)} style={{ display: 'block', marginTop: 8 }} />
       </label>
-      <p style={{ fontSize: 12, color: '#475569' }}>Identidad bancaria: fecha de operación, importe con signo, concepto, descripción bancaria, referencia y saldo. Nunca fecha de valor.</p>
+      <p style={{ fontSize: 12, color: '#475569' }}>
+        SHA-256: fecha operación, concepto, descripción banco, referencia, importe y saldo. Fecha valor excluida.
+      </p>
     </div>
     {cargando && <p role="status">Analizando Excel y consultando Supabase...</p>}
     {error && <p role="alert" style={{ ...panel, background: '#fee2e2', color: '#991b1b' }}>{error}</p>}
@@ -354,25 +390,30 @@ export default function AdminImportar() {
     {!!filas.length && <>
       <div style={{ ...panel, display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'end' }}>
         <strong>Total: {resumen.total}</strong><strong>Válidos: {resumen.validos}</strong>
-        <strong>Pendientes: {resumen.pendientes}</strong><strong>Duplicados oficiales: {resumen.duplicados}</strong>
+        <strong>Pendientes: {resumen.pendientes}</strong><strong>Duplicados: {resumen.duplicados}</strong>
         <label>Filtrar por estado <select value={filtro} onChange={e => setFiltro(e.target.value as typeof filtro)} style={input}>
-          <option value="todos">Todos</option>{(['verde','amarillo','rojo','gris','naranja'] as Estado[]).map(c => <option key={c} value={c}>{etiquetas[c]}</option>)}
+          <option value="todos">Todos</option>{(['verde','amarillo','rojo','naranja','gris'] as Estado[]).map(c => <option key={c} value={c}>{etiquetas[c]}</option>)}
         </select></label>
         <button type="button" style={boton} onClick={exportarExcel}>Exportar revisión Excel</button>
       </div>
-      <p style={{ fontSize: 13 }}>🟢 Clasificación segura · 🟡 Coincidencia ambigua · 🔴 Faltan datos obligatorios · ⚪ Duplicado confirmado / excluido · 🟠 Sin coincidencia</p>
       <div style={{ overflowX: 'auto', background: '#fff', borderRadius: 12 }}>
-        <table style={{ borderCollapse: 'collapse', minWidth: 1550, width: '100%', fontSize: 13 }}>
+        <table style={{ borderCollapse: 'collapse', minWidth: 1650, width: '100%', fontSize: 13 }}>
           <thead><tr style={{ background: '#cbd5e1' }}>
-            {['Estado / acción','Fecha operación','Concepto','Descripción banco','Referencia','Importe','Saldo','Categoría','Subcategoría','Descripción editable','Método y coincidencias'].map(h => <th key={h} style={celda}>{h}</th>)}
+            {['Estado / acción','Fecha operación','Fecha valor','Concepto','Descripción banco','Referencia','Importe','Saldo','Categoría','Subcategoría','Descripción editable','Método y coincidencias'].map(h => <th key={h} style={celda}>{h}</th>)}
           </tr></thead>
           <tbody>{visibles.map(f => {
             const e = estado(f), bloqueada = f.guardada || f.duplicadoId != null;
             return <tr key={f.filaExcel} style={{ background: colores[e] }}>
               <td style={celda}><strong>{etiquetas[e]}</strong><br/>Fila {f.filaExcel}<br/>
-                {!bloqueada && <label style={{ display: 'block', marginTop: 7 }}><input type="checkbox" checked={f.excluida} onChange={x => actualizarFila(f.filaExcel, { excluida: x.target.checked })}/> Excluir</label>}
+                {!bloqueada && <label style={{ display: 'block', marginTop: 7 }}>
+                  <input type="checkbox" checked={f.excluida} onChange={x => actualizarFila(f.filaExcel, { excluida: x.target.checked })}/> Excluir
+                </label>}
               </td>
-              <td style={celda}>{f.fecha_operacion}</td><td style={celda}>{f.concepto}</td>
+              <td style={celda}>{f.fecha_operacion}</td>
+              <td style={celda}><input aria-label={`Fecha valor fila ${f.filaExcel}`} type="date" style={input}
+                disabled={bloqueada || f.excluida} value={f.fecha_valor}
+                onChange={x => actualizarFila(f.filaExcel, { fecha_valor: x.target.value })}/></td>
+              <td style={celda}>{f.concepto}</td>
               <td style={{ ...celda, maxWidth: 220, overflowWrap: 'anywhere' }}>{f.descripcion_banco}</td>
               <td style={celda}>{f.referencia}</td><td style={celda}>{dinero(f.importe)}</td><td style={celda}>{dinero(f.saldo_banco)}</td>
               <td style={celda}><select aria-label={`Categoría fila ${f.filaExcel}`} style={input} disabled={bloqueada || f.excluida} value={f.categoria}
@@ -387,15 +428,16 @@ export default function AdminImportar() {
                 value={f.descripcion} onChange={x => actualizarFila(f.filaExcel, { descripcion: x.target.value })}/></td>
               <td style={{ ...celda, minWidth: 250 }}><strong>{f.metodo}</strong>{f.aviso && <p style={{ color: '#9a3412' }}>{f.aviso}</p>}
                 {!bloqueada && !f.excluida && (f.candidatos.length > 0 || f.reglas.length > 0 || !f.decision) && <div>
-                  {f.candidatos.filter(m => !filas.some(o => o.filaExcel !== f.filaExcel && !o.excluida && o.manualId === m.id)).map(m => <button key={`m${m.id}`} type="button" style={mini} onClick={() => usarManual(f, m.id)}>
-                    Usar manual #{m.id} · {m.Fecha} · {m.Descripcion || 'Sin descripción'}
-                  </button>)}
+                  {f.candidatos.filter(m => !filas.some(o => o.filaExcel !== f.filaExcel && !o.excluida && o.manualId === m.id)).map(m =>
+                    <button key={`m${m.id}`} type="button" style={mini} onClick={() => usarManual(f, m.id)}>
+                      Usar manual #{m.id} · {m.Fecha} · {m.Descripcion || 'Sin descripción'}
+                    </button>)}
                   {f.reglas.map(r => <button key={`r${r.id}`} type="button" style={mini} onClick={() => usarRegla(f, r.id)}>
                     Usar recurrente #{r.id} · {r.patron}
                   </button>)}
                   <button type="button" style={mini} onClick={() => sinManual(f)}>Ninguno corresponde / clasificar yo</button>
                 </div>}
-                {!bloqueada && f.conflicto && <small>Identidad repetida dentro del Excel: se bloquea por seguridad.</small>}
+                {!bloqueada && f.conflicto && <small>Revisión de identidad obligatoria. No se guarda esta fila.</small>}
               </td>
             </tr>;
           })}</tbody>
@@ -406,7 +448,7 @@ export default function AdminImportar() {
           disabled={guardando || cargando || resumen.validos === 0} onClick={() => void guardarGastos()}>
           {guardando ? 'GUARDANDO...' : `GUARDAR GASTOS (${resumen.validos})`}
         </button>
-        <p style={{ fontSize: 12, color: '#475569' }}>Los pendientes siguen en pantalla. Para una protección total frente a dos sesiones simultáneas, configura una restricción UNIQUE sobre identificador_bancario tras revisar los datos existentes.</p>
+        <p style={{ fontSize: 12, color: '#475569' }}>Los duplicados y posibles históricos se excluyen. Se requiere índice UNIQUE en Supabase para evitar duplicados simultáneos.</p>
       </div>
     </>}
   </main>;
