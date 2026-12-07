@@ -140,11 +140,13 @@ function analizar(bancos: BancoExcel[], manuales: Manual[], oficiales: Oficial[]
     const coincidencias = reglas.filter(r => r.activa !== false && normalizar(r.patron) &&
       `${normalizar(b.concepto)} ${normalizar(b.descripcion_banco)}`.includes(normalizar(r.patron)))
       .sort((a, c) => Number(a.prioridad ?? 100) - Number(c.prioridad ?? 100));
-    const ambigua = candidatos.length > 1 || (candidatos.length === 0 && coincidencias.length > 1) ||
-      (candidatos.length > 0 && coincidencias.length > 0);
-    const manual = candidatos.length === 1 && coincidencias.length === 0 ? candidatos[0] : null;
-    const regla = coincidencias.length === 1 && candidatos.length === 0 ? coincidencias[0] : null;
-    const aviso = duplicados.length ? `Duplicado oficial #${duplicados[0].id}` :
+      const ambigua = candidatos.length > 1 ||  (candidatos.length === 0 && coincidencias.length > 1);
+      // Si existe un unico gasto manual, se selecciona automaticamente,
+      // aunque tambien exista una regla recurrente.
+      const manual = candidatos.length === 1 ? candidatos[0] : null;
+      // La regla recurrente solo se aplica cuando no hay manuales.
+      const regla = candidatos.length === 0 && coincidencias.length === 1  ? coincidencias[0]: null;
+      const aviso = duplicados.length ? `Duplicado oficial #${duplicados[0].id}` :
       posibleHistorico.length ? `Posible histórico #${posibleHistorico.map(o => o.id).join(', #')}: misma fecha, importe y saldo. Revisar antes de importar.` :
       (grupos.get(b.clave) ?? 0) > 1 ? 'Huella repetida dentro del Excel. Revisar.' :
       ambigua ? 'Selecciona la propuesta adecuada.' : '';
