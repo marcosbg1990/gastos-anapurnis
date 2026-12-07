@@ -124,7 +124,7 @@ export default function AdminValidacion() {
     finally { setCargando(false); }
   }, []);
   useEffect(() => { void cargar(); }, [cargar]);
-  const visibles = useMemo(() => soloAlertas ? datos.filter(d => d.avisos.length) : datos, [datos, soloAlertas]);
+  const visibles = useMemo(() => (soloAlertas ? datos.filter(d => d.avisos.length) : datos).slice().sort((a, b) => b.clave - a.clave), [datos, soloAlertas]);
   const alternar = (k: number) => setAbiertos(a => a.includes(k) ? a.filter(x => x !== k) : [...a, k]);
 
   // ============================================================
