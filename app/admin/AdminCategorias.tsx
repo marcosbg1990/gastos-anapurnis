@@ -44,6 +44,17 @@ const MAXIMOS: Record<string, number> = {
   TECNOLOGÍA: 1500, ROPA: 300, CAPRICHOS: 200,
   FUTURO_LYL: 5000, AHORRO: 10000,
 };
+// ============================================================
+// SECCIÓN 2B. IMPORTES RECOMENDADOS DE CARPETAS
+// Solo referencia visual; no se aplican ni guardan automáticamente.
+// Sincronizar con Carpetas/CarpetaCard.tsx si cambian allí.
+// ============================================================
+const RECOMENDADOS: Record<string, number> = {
+  FIJOS: 1239, GENERAL: 510, COMIDA: 500, LARA_LUCA: 600,
+  HOGAR: 550, OCIO: 160, VIAJES: 170, VEHÍCULOS: 620,
+  TECNOLOGÍA: 70, ROPA: 30, CAPRICHOS: 65,
+  FUTURO_LYL: 70, AHORRO: 200,
+};
 const ORDEN = [
   'FIJOS', 'GENERAL', 'COMIDA', 'LARA_LUCA', 'HOGAR', 'OCIO',
   'VIAJES', 'VEHÍCULOS', 'TECNOLOGÍA', 'ROPA', 'CAPRICHOS',
@@ -165,7 +176,7 @@ export default function AdminCategorias() {
     }
     void cargar();
     return () => { activo = false; };
-  }, [anio, mes]);
+  }, [anio, mes, revision]);
 
   // ============================================================
   // SECCION 6. TOTALES DEL MES SELECCIONADO Y DEL ANTERIOR
@@ -276,7 +287,7 @@ export default function AdminCategorias() {
         .eq('id',actual.id).eq('in_amount',fresco.in_amount)
         .eq('out_amount',fresco.out_amount).eq('cash',fresco.cash).select('id');
       if (eGuardar || guardado?.length!==1) throw new Error('No se guardo. Recarga y comprueba si hubo cambios simultaneos.');
-      setMensaje(`IN guardado en ${actual.categoria} para ${nombreActual}.`);
+      setMensaje(`IN guardado en ${actual.categoria} para ${nombreActual}. Actualizando resúmenes...`);
       setRevision(n=>n+1);
     } catch(e) { setMensaje(e instanceof Error?e.message:'Error al guardar.'); }
     finally { bloqueo.current=false; setGuardando(false); }
@@ -441,6 +452,13 @@ export default function AdminCategorias() {
               <input type="text" inputMode="decimal" value={entradaIN} disabled={guardando}
                 onChange={e=>setEntradaIN(e.target.value)} style={selector}/>
             </label>
+            <div style={{fontSize:14,color:'#64748b',paddingBottom:10}}>
+              Recomendado: <strong style={{color:'#334155'}}>
+                {RECOMENDADOS[actual.categoria] === undefined
+                  ? 'Sin recomendación'
+                  : moneda(RECOMENDADOS[actual.categoria])}
+              </strong>
+            </div>
             <button type="button" disabled={guardando || cargandoOficiales || !!errorOficiales}
               onClick={()=>void guardarIN()} style={{...botonCerrar,background:'#2563eb',color:'white'}}>
               {guardando?'Guardando...':'Guardar IN'}
