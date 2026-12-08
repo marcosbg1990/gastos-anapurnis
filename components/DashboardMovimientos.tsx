@@ -19,11 +19,12 @@ type Oficial = {
   id: number;
   gasto_manual_id: number | null;
   fecha_valor: string | null;
+  importe: number | null;
   categoria: string | null;
   subcategoria: string | null;
   descripcion: string | null;
 };
-type Movimiento = Gasto & { oficiales: Oficial[]; fechaVisible: string };
+type Movimiento = Gasto & { oficiales: Oficial[]; fechaVisible: string; origen: 'oficial' | 'manual'; oficialId: number | null; manualId: number | null; clave: string };
 type Edicion = {
   id: number;
   fecha: string;
@@ -135,22 +136,28 @@ export default function DashboardMovimientos() {
     try {
       const [gastos, oficiales] = await Promise.all([
         todasLasFilas<Gasto>('gastos', 'id,Fecha,Importe,Categoria,Subcategoria,Descripcion,Usuario'),
-        todasLasFilas<Oficial>('gastos_oficiales', 'id,gasto_manual_id,fecha_valor,categoria,subcategoria,descripcion'),
+        todasLasFilas<Oficial>('gastos_oficiales', 'id,gasto_manual_id,fecha_valor,importe,categoria,subcategoria,descripcion'),
       ]);
-      const mapa = new Map<number, Oficial[]>();
-      for (const oficial of oficiales) {
-        if (oficial.gasto_manual_id == null) continue;
-        mapa.set(oficial.gasto_manual_id, [...(mapa.get(oficial.gasto_manual_id) ?? []), oficial]);
-      }
-      setMovimientos(gastos.map(g => {
-        const vinculados = mapa.get(g.id) ?? [];
+      // Una fila por oficial y solo los manuales pendientes.
+      // La clave incluye el origen para evitar colisiones de IDs.
+      const manualPorId = new Map(gastos.map(g => [g.id, g]));
+      const vinculados = new Set(oficiales.filter(o => o.gasto_manual_id != null)
+        .map(o => Number(o.gasto_manual_id)));
+      const filasOficiales: Movimiento[] = oficiales.map(o => {
+        const manual = o.gasto_manual_id == null ? null : manualPorId.get(o.gasto_manual_id) ?? null;
         return {
-          ...g,
-          oficiales: vinculados,
-          // La fecha de valor manda en vinculados; la manual en no vinculados.
-          fechaVisible: vinculados.length ? (vinculados[0].fecha_valor ?? '') : (g.Fecha ?? ''),
+          id: o.id, Fecha: o.fecha_valor, Importe: o.importe,
+          Categoria: o.categoria, Subcategoria: o.subcategoria,
+          Descripcion: o.descripcion, Usuario: manual?.Usuario ?? 'Auto',
+          oficiales: [o], fechaVisible: o.fecha_valor ?? '', origen: 'oficial',
+          oficialId: o.id, manualId: o.gasto_manual_id, clave: `oficial-${o.id}`,
         };
+      });
+      const filasManuales: Movimiento[] = gastos.filter(g => !vinculados.has(g.id)).map(g => ({
+        ...g, oficiales: [], fechaVisible: g.Fecha ?? '', origen: 'manual',
+        oficialId: null, manualId: g.id, clave: `manual-${g.id}`,
       }));
+      setMovimientos([...filasOficiales, ...filasManuales]);
     } catch (fallo) {
       console.error('Error cargando movimientos', fallo);
       setMovimientos([]);
@@ -196,6 +203,10 @@ export default function DashboardMovimientos() {
   // ============================================================
   function abrirEdicion(m: Movimiento) {
     setError(''); setMensaje('');
+    if (m.origen === 'oficial') {
+      setError('Los movimientos bancarios se editan desde Gastos de administración para proteger la conciliación.');
+      return;
+    }
     if (m.oficiales.length > 1) {
       setError('Este gasto tiene varios movimientos oficiales vinculados. Revisa la relación antes de editarlo.');
       return;
@@ -311,7 +322,7 @@ export default function DashboardMovimientos() {
   return (
     <div style={{ maxWidth: 680, margin: '0 auto', width: '100%' }}>
       <section style={{ background: 'white', borderRadius: 16, padding: 12, marginBottom: 12 }}>
-        <h2 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 10px' }}>📋 Movimientos</h2>
+        <h2 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 10px' }}>ðŸ“‹ Movimientos</h2>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 8 }}>
           <select aria-label="Mes" value={mes} onChange={e => setMes(Number(e.target.value))} style={selectorStyle}>
             {MESES.map((nombre, i) => <option key={nombre} value={i + 1}>{nombre}</option>)}
@@ -334,10 +345,10 @@ export default function DashboardMovimientos() {
           <option value="importe">Importe: mayor valor absoluto primero</option>
         </select>
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, marginTop: 10, color: '#475569' }}>
-          <span><span style={{ color: '#16a34a' }}>●</span> Vinculado al banco</span>
-          <span><span style={{ color: '#f59e0b' }}>●</span> Sin vincular</span>
+          <span><span style={{ color: '#16a34a' }}>●</span> Oficial vinculado</span><span><span style={{ color: '#2563eb' }}>●</span> Oficial sin manual</span>
+          <span><span style={{ color: '#f59e0b' }}>â—</span> Sin vincular</span>
         </div>
-        <div style={{ fontSize: 12, marginTop: 5, color: '#64748b' }}>Movimientos: {visibles.length}</div>
+        <div style={{ fontSize: 12, marginTop: 5, color: '#64748b' }}>Movimientos: {visibles.length} · Oficiales y manuales pendientes</div>
       </section>
       {error && <div role="alert" style={{ color: '#991b1b', background: '#fee2e2', padding: 10, borderRadius: 8, marginBottom: 10 }}>{error}</div>}
       {mensaje && <div role="status" style={{ color: '#166534', background: '#dcfce7', padding: 10, borderRadius: 8, marginBottom: 10 }}>{mensaje}</div>}
@@ -348,12 +359,12 @@ export default function DashboardMovimientos() {
           ======================================================== */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
         {visibles.map(m => (
-          <article key={m.id} style={{ background: 'white', borderLeft: `5px solid ${COLORES[m.Categoria ?? ''] ?? '#64748b'}`,
+          <article key={m.clave} style={{ background: 'white', borderLeft: `5px solid ${COLORES[m.Categoria ?? ''] ?? '#64748b'}`,
             borderRadius: 12, padding: '9px 10px', boxShadow: '0 2px 6px rgba(0,0,0,.06)' }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
-              <span title={m.oficiales.length ? 'Vinculado al banco' : 'Sin vincular'}
-                aria-label={m.oficiales.length ? 'Vinculado al banco' : 'Sin vincular'}
-                style={{ color: m.oficiales.length ? '#16a34a' : '#f59e0b', fontSize: 19, lineHeight: '22px' }}>●</span>
+              <span title={m.origen === 'manual' ? 'Manual pendiente' : m.manualId != null ? 'Oficial vinculado' : 'Oficial sin manual'}
+                aria-label={m.origen === 'manual' ? 'Manual pendiente' : m.manualId != null ? 'Oficial vinculado' : 'Oficial sin manual'}
+                style={{ color: m.origen === 'manual' ? '#f59e0b' : m.manualId != null ? '#16a34a' : '#2563eb', fontSize: 19, lineHeight: '22px' }}>â—</span>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 700, overflowWrap: 'anywhere' }}>{m.Categoria || 'Sin categoría'}</div>
                 <div style={{ fontSize: 14, color: '#475569', overflowWrap: 'anywhere' }}>{m.Subcategoria || 'Sin subcategoría'}</div>
@@ -361,14 +372,14 @@ export default function DashboardMovimientos() {
               <strong style={{ fontSize: 17, whiteSpace: 'nowrap', color: Number(m.Importe ?? 0) >= 0 ? '#15803d' : '#b91c1c' }}>
                 {euros(m.Importe)}
               </strong>
-              <button type="button" aria-label="Editar movimiento" onClick={() => abrirEdicion(m)} disabled={ocupado} style={iconoStyle}>✏️</button>
-              <button type="button" aria-label={m.oficiales.length ? 'No se puede eliminar un movimiento vinculado' : 'Eliminar movimiento'}
-                title={m.oficiales.length ? 'Vinculado: no se puede eliminar' : 'Eliminar'}
-                onClick={() => void borrarMovimiento(m)} disabled={ocupado || m.oficiales.length > 0}
-                style={{ ...iconoStyle, opacity: m.oficiales.length ? .3 : 1 }}>🗑️</button>
+              <button type="button" aria-label="Editar movimiento" onClick={() => abrirEdicion(m)} disabled={ocupado || m.origen === 'oficial'} style={iconoStyle}>âœï¸</button>
+              <button type="button" aria-label={m.origen === 'oficial' ? 'No se puede eliminar un movimiento oficial' : 'Eliminar movimiento'}
+                title={m.origen === 'oficial' ? 'Oficial: no se puede eliminar' : 'Eliminar'}
+                onClick={() => void borrarMovimiento(m)} disabled={ocupado || m.origen === 'oficial'}
+                style={{ ...iconoStyle, opacity: m.origen === 'oficial' ? .3 : 1 }}>ðŸ—‘ï¸</button>
             </div>
             {m.Descripcion && <div style={{ fontSize: 13, color: '#334155', marginTop: 4, overflowWrap: 'anywhere' }}>{m.Descripcion}</div>}
-            <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>📅 {fechaES(m.fechaVisible)}</div>
+            <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>ðŸ“… {fechaES(m.fechaVisible)}</div>
           </article>
         ))}
       </div>
@@ -380,9 +391,9 @@ export default function DashboardMovimientos() {
         display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 12 }}>
         <div role="dialog" aria-modal="true" aria-label="Editar movimiento" style={{ width: '100%', maxWidth: 440,
           maxHeight: '90vh', overflowY: 'auto', borderRadius: 16, padding: 16, background: 'white' }}>
-          <h3 style={{ margin: '0 0 12px', fontSize: 20, fontWeight: 700 }}>✏️ Editar movimiento</h3>
+          <h3 style={{ margin: '0 0 12px', fontSize: 20, fontWeight: 700 }}>âœï¸ Editar movimiento</h3>
           <p style={{ fontSize: 13, color: '#475569', marginBottom: 10 }}>
-            {editando.vinculado ? '🟢 Vinculado: importe bloqueado; se actualizarán ambas tablas.' : '🟠 Sin vincular: solo se actualizará gastos.'}
+            {'Manual pendiente: se actualiza en gastos.'}
           </p>
           <label style={etiquetaStyle}>Fecha {editando.vinculado ? 'de valor' : 'del gasto'}
             <input type="date" value={editando.fecha} onChange={e => setEditando({ ...editando, fecha: e.target.value })}
@@ -414,7 +425,7 @@ export default function DashboardMovimientos() {
           </label>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button type="button" onClick={() => void guardarEdicion()} disabled={ocupado} style={{ ...accionStyle, background: '#2563eb' }}>
-              {ocupado ? 'Guardando...' : '💾 Guardar'}</button>
+              {ocupado ? 'Guardando...' : 'ðŸ’¾ Guardar'}</button>
             <button type="button" onClick={() => setEditando(null)} disabled={ocupado} style={{ ...accionStyle, background: '#64748b' }}>Cancelar</button>
           </div>
         </div>
