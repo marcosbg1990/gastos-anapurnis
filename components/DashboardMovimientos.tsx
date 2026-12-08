@@ -1,7 +1,7 @@
 'use client';
 
 // ============================================================
-// SECCIÓN 1. IMPORTACIONES Y TIPOS
+// SECCIÃ“N 1. IMPORTACIONES Y TIPOS
 // ============================================================
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
@@ -41,12 +41,12 @@ const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO',
   'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
 const COLORES: Record<string, string> = {
   INGRESO: '#16a34a', FIJOS: '#4ea5ec', COMIDA: '#eab308',
-  LARA_LUCA: '#9333ea', VEHÍCULOS: '#1b52e9', OCIO: '#eb68a9',
+  LARA_LUCA: '#9333ea', 'VEHÍCULOS': '#1b52e9', OCIO: '#eb68a9',
   UNSELECTED: '#ff1100',
 };
 
 // ============================================================
-// SECCIÓN 2. FUNCIONES AUXILIARES Y VALIDACIÓN
+// SECCIÃ“N 2. FUNCIONES AUXILIARES Y VALIDACIÃ“N
 // ============================================================
 function fechaValida(fecha: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return false;
@@ -57,7 +57,7 @@ function fechaValida(fecha: string): boolean {
 function euros(valor: number | null): string {
   return Number(valor ?? 0).toLocaleString('es-ES', {
     minimumFractionDigits: 2, maximumFractionDigits: 2,
-  }) + ' €';
+  }) + ' â‚¬';
 }
 function fechaES(fecha: string): string {
   if (!fechaValida(fecha)) return fecha || 'Sin fecha';
@@ -73,7 +73,7 @@ function importeValido(texto: string): number | null {
 
 export default function DashboardMovimientos() {
   // ============================================================
-  // SECCIÓN 3. ESTADOS DE FILTROS, DATOS Y EDICIÓN
+  // SECCIÃ“N 3. ESTADOS DE FILTROS, DATOS Y EDICIÃ“N
   // ============================================================
   const [mes, setMes] = useState(() => new Date().getMonth() + 1);
   const [anio, setAnio] = useState(() => new Date().getFullYear());
@@ -91,7 +91,7 @@ export default function DashboardMovimientos() {
   const bloqueo = useRef(false);
 
   // ============================================================
-  // SECCIÓN 4. CARGA DE CATÁLOGOS DESDE SUPABASE
+  // SECCIÃ“N 4. CARGA DE CATÃLOGOS DESDE SUPABASE
   // ============================================================
   useEffect(() => {
     let activo = true;
@@ -102,7 +102,7 @@ export default function DashboardMovimientos() {
       ]);
       if (!activo) return;
       if (cats.error || subs.error) {
-        setError('No se ha podido cargar el catálogo de categorías.');
+        setError('No se ha podido cargar el catÃ¡logo de categorÃ­as.');
         return;
       }
       setCategoriasBD(cats.data ?? []);
@@ -113,14 +113,14 @@ export default function DashboardMovimientos() {
   }, []);
 
   // ============================================================
-  // SECCIÓN 5. CARGA DE MOVIMIENTOS Y SUS VINCULACIONES
+  // SECCIÃ“N 5. CARGA DE MOVIMIENTOS Y SUS VINCULACIONES
   // Se consultan los gastos manuales y las referencias oficiales.
-  // Si falla una consulta NO se muestran estados de vínculo falsos.
+  // Si falla una consulta NO se muestran estados de vÃ­nculo falsos.
   // ============================================================
   const cargarMovimientos = useCallback(async () => {
     setCargando(true);
     setError('');
-    // Se cargan todas las filas por páginas para evitar el límite de 1000.
+    // Se cargan todas las filas por pÃ¡ginas para evitar el lÃ­mite de 1000.
     async function todasLasFilas<T>(tabla: 'gastos' | 'gastos_oficiales', columnas: string): Promise<T[]> {
       const resultado: T[] = [];
       for (let inicio = 0; ; inicio += 500) {
@@ -161,7 +161,7 @@ export default function DashboardMovimientos() {
     } catch (fallo) {
       console.error('Error cargando movimientos', fallo);
       setMovimientos([]);
-      setError('No se han podido cargar los movimientos y sus vínculos.');
+      setError('No se han podido cargar los movimientos y sus vÃ­nculos.');
     } finally {
       setCargando(false);
     }
@@ -169,7 +169,7 @@ export default function DashboardMovimientos() {
   useEffect(() => { void cargarMovimientos(); }, [cargarMovimientos]);
 
   // ============================================================
-  // SECCIÓN 6. FILTROS Y ORDENACIÓN
+  // SECCIÃ“N 6. FILTROS Y ORDENACIÃ“N
   // ============================================================
   const opcionesCategorias = Array.from(new Set([
     ...categoriasBD.map(c => c.categoria),
@@ -199,16 +199,16 @@ export default function DashboardMovimientos() {
   });
 
   // ============================================================
-  // SECCIÓN 7. APERTURA Y VALIDACIÓN DE LA EDICIÓN
+  // SECCIÃ“N 7. APERTURA Y VALIDACIÃ“N DE LA EDICIÃ“N
   // ============================================================
   function abrirEdicion(m: Movimiento) {
     setError(''); setMensaje('');
     if (m.origen === 'oficial') {
-      setError('Los movimientos bancarios se editan desde Gastos de administración para proteger la conciliación.');
+      setError('Los movimientos bancarios se editan desde Gastos de administraciÃ³n para proteger la conciliaciÃ³n.');
       return;
     }
     if (m.oficiales.length > 1) {
-      setError('Este gasto tiene varios movimientos oficiales vinculados. Revisa la relación antes de editarlo.');
+      setError('Este gasto tiene varios movimientos oficiales vinculados. Revisa la relaciÃ³n antes de editarlo.');
       return;
     }
     setEditando({
@@ -218,20 +218,20 @@ export default function DashboardMovimientos() {
     });
   }
   function validarEdicion(e: Edicion) {
-    if (!fechaValida(e.fecha)) throw new Error('Selecciona una fecha válida.');
-    if (!categoriasBD.some(c => c.categoria === e.categoria)) throw new Error('Selecciona una categoría activa.');
+    if (!fechaValida(e.fecha)) throw new Error('Selecciona una fecha vÃ¡lida.');
+    if (!categoriasBD.some(c => c.categoria === e.categoria)) throw new Error('Selecciona una categorÃ­a activa.');
     if (!subcategoriasBD.some(s => s.categoria === e.categoria && s.subcategoria === e.subcategoria)) {
-      throw new Error('Selecciona una subcategoría activa de esa categoría.');
+      throw new Error('Selecciona una subcategorÃ­a activa de esa categorÃ­a.');
     }
-    if (!e.vinculado && importeValido(e.importe) === null) throw new Error('Introduce un importe válido (máximo dos decimales).');
+    if (!e.vinculado && importeValido(e.importe) === null) throw new Error('Introduce un importe vÃ¡lido (mÃ¡ximo dos decimales).');
   }
 
   // ============================================================
-  // SECCIÓN 8. GUARDADO CON REVISIÓN DE VÍNCULOS
+  // SECCIÃ“N 8. GUARDADO CON REVISIÃ“N DE VÃNCULOS
   // IMPORTANTE: Supabase JS no proporciona transacciones multi-tabla.
-  // Se guarda primero el oficial y después el manual. Si falla el
+  // Se guarda primero el oficial y despuÃ©s el manual. Si falla el
   // segundo se intenta revertir el primero y se informa del riesgo.
-  // Para atomicidad garantizada hará falta una función SQL RPC.
+  // Para atomicidad garantizada harÃ¡ falta una funciÃ³n SQL RPC.
   // ============================================================
   async function guardarEdicion() {
     if (!editando || bloqueo.current) return;
@@ -245,10 +245,10 @@ export default function DashboardMovimientos() {
       const { data: relacionados, error: errorRelacion } = await supabase.from('gastos_oficiales')
         .select('id,gasto_manual_id,fecha_valor,categoria,subcategoria,descripcion')
         .eq('gasto_manual_id', editando.id);
-      if (errorRelacion || !relacionados) throw new Error('No se ha podido verificar la vinculación.');
-      if (relacionados.length > 1) throw new Error('Hay varios oficiales vinculados. Edición bloqueada por seguridad.');
+      if (errorRelacion || !relacionados) throw new Error('No se ha podido verificar la vinculaciÃ³n.');
+      if (relacionados.length > 1) throw new Error('Hay varios oficiales vinculados. EdiciÃ³n bloqueada por seguridad.');
       const vinculado = relacionados.length === 1;
-      if (vinculado !== editando.vinculado) throw new Error('La vinculación ha cambiado. Recarga la pantalla.');
+      if (vinculado !== editando.vinculado) throw new Error('La vinculaciÃ³n ha cambiado. Recarga la pantalla.');
       if (vinculado && Number(manual.Importe) !== Number(editando.importe)) {
         throw new Error('El importe de un gasto vinculado no puede modificarse.');
       }
@@ -272,9 +272,9 @@ export default function DashboardMovimientos() {
               subcategoria: original.subcategoria, descripcion: original.descripcion })
             .eq('id', original.id).select('id');
           if (errorReversion || revertido?.length !== 1) {
-            throw new Error('Error grave: no se pudo completar ni revertir la actualización. Revisa ambas tablas en Supabase.');
+            throw new Error('Error grave: no se pudo completar ni revertir la actualizaciÃ³n. Revisa ambas tablas en Supabase.');
           }
-          throw new Error('No se guardó el gasto manual. Se ha revertido el cambio oficial.');
+          throw new Error('No se guardÃ³ el gasto manual. Se ha revertido el cambio oficial.');
         }
       } else {
         const { data: actualizado, error: errorGuardado } = await supabase.from('gastos')
@@ -292,20 +292,20 @@ export default function DashboardMovimientos() {
   }
 
   // ============================================================
-  // SECCIÓN 9. ELIMINACIÓN SOLO DE GASTOS NO VINCULADOS
-  // Se vuelve a consultar la relación justo antes del borrado.
-  // La clave foránea de Supabase añade una protección adicional.
+  // SECCIÃ“N 9. ELIMINACIÃ“N SOLO DE GASTOS NO VINCULADOS
+  // Se vuelve a consultar la relaciÃ³n justo antes del borrado.
+  // La clave forÃ¡nea de Supabase aÃ±ade una protecciÃ³n adicional.
   // ============================================================
   async function borrarMovimiento(m: Movimiento) {
     if (bloqueo.current) return;
     if (m.oficiales.length) { setError('No se puede eliminar un gasto vinculado al banco.'); return; }
-    if (!window.confirm('¿Seguro que quieres eliminar este movimiento?')) return;
+    if (!window.confirm('Â¿Seguro que quieres eliminar este movimiento?')) return;
     bloqueo.current = true; setOcupado(true); setError(''); setMensaje('');
     try {
       const { data: relacionados, error: fallo } = await supabase.from('gastos_oficiales')
         .select('id').eq('gasto_manual_id', m.id).limit(1);
-      if (fallo || !relacionados) throw new Error('No se ha podido comprobar la vinculación. No se elimina.');
-      if (relacionados.length) throw new Error('Este gasto ya está vinculado a un oficial y no puede eliminarse.');
+      if (fallo || !relacionados) throw new Error('No se ha podido comprobar la vinculaciÃ³n. No se elimina.');
+      if (relacionados.length) throw new Error('Este gasto ya estÃ¡ vinculado a un oficial y no puede eliminarse.');
       const { data: borrado, error: falloBorrado } = await supabase.from('gastos')
         .delete().eq('id', m.id).select('id');
       if (falloBorrado || borrado?.length !== 1) throw new Error('No se ha podido eliminar el gasto.');
@@ -317,45 +317,45 @@ export default function DashboardMovimientos() {
   }
 
   // ============================================================
-  // SECCIÓN 10. INTERFAZ DE FILTROS Y LEYENDA
+  // SECCIÃ“N 10. INTERFAZ DE FILTROS Y LEYENDA
   // ============================================================
   return (
     <div style={{ maxWidth: 680, margin: '0 auto', width: '100%' }}>
       <section style={{ background: 'white', borderRadius: 16, padding: 12, marginBottom: 12 }}>
-        <h2 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 10px' }}>ðŸ“‹ Movimientos</h2>
+        <h2 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 10px' }}>Movimientos</h2>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 8 }}>
           <select aria-label="Mes" value={mes} onChange={e => setMes(Number(e.target.value))} style={selectorStyle}>
             {MESES.map((nombre, i) => <option key={nombre} value={i + 1}>{nombre}</option>)}
           </select>
-          <select aria-label="Año" value={anio} onChange={e => setAnio(Number(e.target.value))} style={selectorStyle}>
+          <select aria-label="AÃ±o" value={anio} onChange={e => setAnio(Number(e.target.value))} style={selectorStyle}>
             {anios.map(a => <option key={a} value={a}>{a}</option>)}
           </select>
-          <select aria-label="Categoría" value={categoria} onChange={e => { setCategoria(e.target.value); setSubcategoria('TODAS'); }} style={selectorStyle}>
-            <option value="TODAS">TODAS las categorías</option>
+          <select aria-label="CategorÃ­a" value={categoria} onChange={e => { setCategoria(e.target.value); setSubcategoria('TODAS'); }} style={selectorStyle}>
+            <option value="TODAS">TODAS las categorÃ­as</option>
             {opcionesCategorias.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
-          <select aria-label="Subcategoría" value={subcategoria} onChange={e => setSubcategoria(e.target.value)} style={selectorStyle}>
-            <option value="TODAS">TODAS las subcategorías</option>
+          <select aria-label="SubcategorÃ­a" value={subcategoria} onChange={e => setSubcategoria(e.target.value)} style={selectorStyle}>
+            <option value="TODAS">TODAS las subcategorÃ­as</option>
             {opcionesSubcategorias.map(s => <option key={s} value={s}>{s}</option>)}
           </select>
         </div>
         <select aria-label="Orden" value={orden} onChange={e => setOrden(e.target.value as 'fecha' | 'importe')}
           style={{ ...selectorStyle, width: '100%', marginTop: 8 }}>
-          <option value="fecha">Fecha: más recientes primero</option>
+          <option value="fecha">Fecha: mÃ¡s recientes primero</option>
           <option value="importe">Importe: mayor valor absoluto primero</option>
         </select>
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, marginTop: 10, color: '#475569' }}>
-          <span><span style={{ color: '#16a34a' }}>●</span> Oficial vinculado</span><span><span style={{ color: '#2563eb' }}>●</span> Oficial sin manual</span>
-          <span><span style={{ color: '#f59e0b' }}>â—</span> Sin vincular</span>
+          <span><span style={{ color: '#16a34a' }}>{'\u25CF'}</span> Oficial vinculado</span><span><span style={{ color: '#2563eb' }}>{'\u25CF'}</span> Oficial sin manual</span>
+          <span><span style={{ color: '#f59e0b' }}>{'\u25CF'}</span> Sin vincular</span>
         </div>
-        <div style={{ fontSize: 12, marginTop: 5, color: '#64748b' }}>Movimientos: {visibles.length} · Oficiales y manuales pendientes</div>
+        <div style={{ fontSize: 12, marginTop: 5, color: '#64748b' }}>Movimientos: {visibles.length} Â· Oficiales y manuales pendientes</div>
       </section>
       {error && <div role="alert" style={{ color: '#991b1b', background: '#fee2e2', padding: 10, borderRadius: 8, marginBottom: 10 }}>{error}</div>}
       {mensaje && <div role="status" style={{ color: '#166534', background: '#dcfce7', padding: 10, borderRadius: 8, marginBottom: 10 }}>{mensaje}</div>}
       {cargando ? <p>Cargando movimientos...</p> : visibles.length === 0 ? <p>No hay movimientos para estos filtros.</p> : null}
 
       {/* ========================================================
-          SECCIÓN 11. TARJETAS DE MOVIMIENTOS COMPACTAS
+          SECCIÃ“N 11. TARJETAS DE MOVIMIENTOS COMPACTAS
           ======================================================== */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
         {visibles.map(m => (
@@ -364,34 +364,34 @@ export default function DashboardMovimientos() {
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
               <span title={m.origen === 'manual' ? 'Manual pendiente' : m.manualId != null ? 'Oficial vinculado' : 'Oficial sin manual'}
                 aria-label={m.origen === 'manual' ? 'Manual pendiente' : m.manualId != null ? 'Oficial vinculado' : 'Oficial sin manual'}
-                style={{ color: m.origen === 'manual' ? '#f59e0b' : m.manualId != null ? '#16a34a' : '#2563eb', fontSize: 19, lineHeight: '22px' }}>â—</span>
+                style={{ display: 'inline-block', width: 12, height: 12, minWidth: 12, marginTop: 5, borderRadius: '50%', backgroundColor: m.origen === 'manual' ? '#f59e0b' : m.manualId != null ? '#16a34a' : '#2563eb' }} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 700, overflowWrap: 'anywhere' }}>{m.Categoria || 'Sin categoría'}</div>
-                <div style={{ fontSize: 14, color: '#475569', overflowWrap: 'anywhere' }}>{m.Subcategoria || 'Sin subcategoría'}</div>
+                <div style={{ fontSize: 14, fontWeight: 700, overflowWrap: 'anywhere' }}>{m.Categoria || 'Sin categorÃ­a'}</div>
+                <div style={{ fontSize: 14, color: '#475569', overflowWrap: 'anywhere' }}>{m.Subcategoria || 'Sin subcategorÃ­a'}</div>
               </div>
               <strong style={{ fontSize: 17, whiteSpace: 'nowrap', color: Number(m.Importe ?? 0) >= 0 ? '#15803d' : '#b91c1c' }}>
                 {euros(m.Importe)}
               </strong>
-              <button type="button" aria-label="Editar movimiento" onClick={() => abrirEdicion(m)} disabled={ocupado || m.origen === 'oficial'} style={iconoStyle}>âœï¸</button>
+              <button type="button" aria-label="Editar movimiento" onClick={() => abrirEdicion(m)} disabled={ocupado || m.origen === 'oficial'} style={iconoStyle}>{'\u270F\uFE0F'}</button>
               <button type="button" aria-label={m.origen === 'oficial' ? 'No se puede eliminar un movimiento oficial' : 'Eliminar movimiento'}
                 title={m.origen === 'oficial' ? 'Oficial: no se puede eliminar' : 'Eliminar'}
                 onClick={() => void borrarMovimiento(m)} disabled={ocupado || m.origen === 'oficial'}
-                style={{ ...iconoStyle, opacity: m.origen === 'oficial' ? .3 : 1 }}>ðŸ—‘ï¸</button>
+                style={{ ...iconoStyle, opacity: m.origen === 'oficial' ? .3 : 1 }}>{'\uD83D\uDDD1\uFE0F'}</button>
             </div>
             {m.Descripcion && <div style={{ fontSize: 13, color: '#334155', marginTop: 4, overflowWrap: 'anywhere' }}>{m.Descripcion}</div>}
-            <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>ðŸ“… {fechaES(m.fechaVisible)}</div>
+            <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>{'\uD83D\uDCC5'} {fechaES(m.fechaVisible)}</div>
           </article>
         ))}
       </div>
 
       {/* ========================================================
-          SECCIÓN 12. VENTANA MODAL DE EDICIÓN
+          SECCIÃ“N 12. VENTANA MODAL DE EDICIÃ“N
           ======================================================== */}
       {editando && <div role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,.55)',
         display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 12 }}>
         <div role="dialog" aria-modal="true" aria-label="Editar movimiento" style={{ width: '100%', maxWidth: 440,
           maxHeight: '90vh', overflowY: 'auto', borderRadius: 16, padding: 16, background: 'white' }}>
-          <h3 style={{ margin: '0 0 12px', fontSize: 20, fontWeight: 700 }}>âœï¸ Editar movimiento</h3>
+          <h3 style={{ margin: '0 0 12px', fontSize: 20, fontWeight: 700 }}>Editar movimiento</h3>
           <p style={{ fontSize: 13, color: '#475569', marginBottom: 10 }}>
             {'Manual pendiente: se actualiza en gastos.'}
           </p>
@@ -404,28 +404,28 @@ export default function DashboardMovimientos() {
               onChange={e => setEditando({ ...editando, importe: e.target.value })}
               disabled={ocupado || editando.vinculado} style={{ ...selectorStyle, background: editando.vinculado ? '#e2e8f0' : '#f8fafc' }} />
           </label>
-          <label style={etiquetaStyle}>Categoría
+          <label style={etiquetaStyle}>CategorÃ­a
             <select value={editando.categoria} onChange={e => setEditando({ ...editando, categoria: e.target.value, subcategoria: '' })}
               disabled={ocupado} style={selectorStyle}>
-              <option value="">Seleccionar categoría</option>
+              <option value="">Seleccionar categorÃ­a</option>
               {categoriasBD.map(c => <option key={c.categoria} value={c.categoria}>{c.categoria}</option>)}
             </select>
           </label>
-          <label style={etiquetaStyle}>Subcategoría
+          <label style={etiquetaStyle}>SubcategorÃ­a
             <select value={editando.subcategoria} onChange={e => setEditando({ ...editando, subcategoria: e.target.value })}
               disabled={ocupado} style={selectorStyle}>
-              <option value="">Seleccionar subcategoría</option>
+              <option value="">Seleccionar subcategorÃ­a</option>
               {subcategoriasBD.filter(s => s.categoria === editando.categoria).map(s =>
                 <option key={`${s.categoria}-${s.subcategoria}`} value={s.subcategoria}>{s.subcategoria}</option>)}
             </select>
           </label>
-          <label style={etiquetaStyle}>Descripción
+          <label style={etiquetaStyle}>DescripciÃ³n
             <textarea rows={3} value={editando.descripcion} onChange={e => setEditando({ ...editando, descripcion: e.target.value })}
               disabled={ocupado} style={{ ...selectorStyle, resize: 'vertical' }} />
           </label>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button type="button" onClick={() => void guardarEdicion()} disabled={ocupado} style={{ ...accionStyle, background: '#2563eb' }}>
-              {ocupado ? 'Guardando...' : 'ðŸ’¾ Guardar'}</button>
+              {ocupado ? 'Guardando...' : 'Guardar'}</button>
             <button type="button" onClick={() => setEditando(null)} disabled={ocupado} style={{ ...accionStyle, background: '#64748b' }}>Cancelar</button>
           </div>
         </div>
@@ -435,7 +435,7 @@ export default function DashboardMovimientos() {
 }
 
 // ============================================================
-// SECCIÓN 13. ESTILOS REUTILIZABLES
+// SECCIÃ“N 13. ESTILOS REUTILIZABLES
 // ============================================================
 const selectorStyle = {
   display: 'block', width: '100%', boxSizing: 'border-box', minWidth: 0,
