@@ -198,7 +198,7 @@ export default function AdminValidacion() {
       setError(`${e instanceof Error ? e.message : 'Error inesperado.'} Restauradas: ${restauradas}/${escritos.length}. ${fallos.length ? 'URGENTE: revisar manualmente ' + fallos.join(', ') + ' con el respaldo descargado.' : 'Comprueba los datos antes de reintentar.'}`);
     } finally { bloqueo.current = false; setGuardando(null); }
   }
-  const visibles = useMemo(() => soloAlertas ? datos.filter(d => d.avisos.length) : datos, [datos, soloAlertas]);
+  const visibles = useMemo(() => {const mesesFiltrados = soloAlertas ? datos.filter(d => d.avisos.length > 0): datos;  return [...mesesFiltrados].sort((a, b) => b.clave - a.clave);}, [datos, soloAlertas]);
   const alternar = (k: number) => setAbiertos(a => a.includes(k) ? a.filter(x => x !== k) : [...a, k]);
 
   // ============================================================
