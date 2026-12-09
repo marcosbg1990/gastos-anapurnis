@@ -1212,6 +1212,11 @@ const respuesta =
             c.categoria === carpeta.categoria
 
         )
+        const cashTanque =
+            Number(carpeta.cash) +
+            Number(
+              presupuestoSiguiente?.in_amount || 0
+            )
         const movimientosCategoria =
           gastos.filter(
             (g) =>

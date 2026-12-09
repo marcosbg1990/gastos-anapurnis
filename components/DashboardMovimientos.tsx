@@ -1,7 +1,7 @@
 'use client';
 
 // ============================================================
-// SECCIÃ“N 1. IMPORTACIONES Y TIPOS
+// SECCIÓN 1. IMPORTACIONES Y TIPOS
 // ============================================================
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
@@ -46,7 +46,7 @@ const COLORES: Record<string, string> = {
 };
 
 // ============================================================
-// SECCIÃ“N 2. FUNCIONES AUXILIARES Y VALIDACIÃ“N
+// SECCIÓN 2. FUNCIONES AUXILIARES Y VALIDACIÓN
 // ============================================================
 function fechaValida(fecha: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return false;
@@ -57,7 +57,7 @@ function fechaValida(fecha: string): boolean {
 function euros(valor: number | null): string {
   return Number(valor ?? 0).toLocaleString('es-ES', {
     minimumFractionDigits: 2, maximumFractionDigits: 2,
-  }) + ' â‚¬';
+  }) + ' €';
 }
 function fechaES(fecha: string): string {
   if (!fechaValida(fecha)) return fecha || 'Sin fecha';
@@ -73,7 +73,7 @@ function importeValido(texto: string): number | null {
 
 export default function DashboardMovimientos() {
   // ============================================================
-  // SECCIÃ“N 3. ESTADOS DE FILTROS, DATOS Y EDICIÃ“N
+  // SECCIÓN 3. ESTADOS DE FILTROS, DATOS Y EDICIÓN
   // ============================================================
   const [mes, setMes] = useState(() => new Date().getMonth() + 1);
   const [anio, setAnio] = useState(() => new Date().getFullYear());
@@ -91,7 +91,7 @@ export default function DashboardMovimientos() {
   const bloqueo = useRef(false);
 
   // ============================================================
-  // SECCIÃ“N 4. CARGA DE CATÃLOGOS DESDE SUPABASE
+  // SECCIÓN 4. CARGA DE CATÁLOGOS DESDE SUPABASE
   // ============================================================
   useEffect(() => {
     let activo = true;
@@ -102,7 +102,7 @@ export default function DashboardMovimientos() {
       ]);
       if (!activo) return;
       if (cats.error || subs.error) {
-        setError('No se ha podido cargar el catÃ¡logo de categorÃ­as.');
+        setError('No se ha podido cargar el catálogo de categorías.');
         return;
       }
       setCategoriasBD(cats.data ?? []);
@@ -113,14 +113,14 @@ export default function DashboardMovimientos() {
   }, []);
 
   // ============================================================
-  // SECCIÃ“N 5. CARGA DE MOVIMIENTOS Y SUS VINCULACIONES
+  // SECCIÓN 5. CARGA DE MOVIMIENTOS Y SUS VINCULACIONES
   // Se consultan los gastos manuales y las referencias oficiales.
-  // Si falla una consulta NO se muestran estados de vÃ­nculo falsos.
+  // Si falla una consulta NO se muestran estados de vínculo falsos.
   // ============================================================
   const cargarMovimientos = useCallback(async () => {
     setCargando(true);
     setError('');
-    // Se cargan todas las filas por pÃ¡ginas para evitar el lÃ­mite de 1000.
+    // Se cargan todas las filas por páginas para evitar el límite de 1000.
     async function todasLasFilas<T>(tabla: 'gastos' | 'gastos_oficiales', columnas: string): Promise<T[]> {
       const resultado: T[] = [];
       for (let inicio = 0; ; inicio += 500) {
@@ -161,7 +161,7 @@ export default function DashboardMovimientos() {
     } catch (fallo) {
       console.error('Error cargando movimientos', fallo);
       setMovimientos([]);
-      setError('No se han podido cargar los movimientos y sus vÃ­nculos.');
+      setError('No se han podido cargar los movimientos y sus vínculos.');
     } finally {
       setCargando(false);
     }
@@ -169,7 +169,7 @@ export default function DashboardMovimientos() {
   useEffect(() => { void cargarMovimientos(); }, [cargarMovimientos]);
 
   // ============================================================
-  // SECCIÃ“N 6. FILTROS Y ORDENACIÃ“N
+  // SECCIÓN 6. FILTROS Y ORDENACIÓN
   // ============================================================
   const opcionesCategorias = Array.from(new Set([
     ...categoriasBD.map(c => c.categoria),
@@ -199,16 +199,16 @@ export default function DashboardMovimientos() {
   });
 
   // ============================================================
-  // SECCIÃ“N 7. APERTURA Y VALIDACIÃ“N DE LA EDICIÃ“N
+  // SECCIÓN 7. APERTURA Y VALIDACIÓN DE LA EDICIÓN
   // ============================================================
   function abrirEdicion(m: Movimiento) {
     setError(''); setMensaje('');
     if (m.origen === 'oficial') {
-      setError('Los movimientos bancarios se editan desde Gastos de administraciÃ³n para proteger la conciliaciÃ³n.');
+      setError('Los movimientos bancarios se editan desde Gastos de administración para proteger la conciliación.');
       return;
     }
     if (m.oficiales.length > 1) {
-      setError('Este gasto tiene varios movimientos oficiales vinculados. Revisa la relaciÃ³n antes de editarlo.');
+      setError('Este gasto tiene varios movimientos oficiales vinculados. Revisa la relación antes de editarlo.');
       return;
     }
     setEditando({
@@ -218,20 +218,20 @@ export default function DashboardMovimientos() {
     });
   }
   function validarEdicion(e: Edicion) {
-    if (!fechaValida(e.fecha)) throw new Error('Selecciona una fecha vÃ¡lida.');
-    if (!categoriasBD.some(c => c.categoria === e.categoria)) throw new Error('Selecciona una categorÃ­a activa.');
+    if (!fechaValida(e.fecha)) throw new Error('Selecciona una fecha válida.');
+    if (!categoriasBD.some(c => c.categoria === e.categoria)) throw new Error('Selecciona una categoría activa.');
     if (!subcategoriasBD.some(s => s.categoria === e.categoria && s.subcategoria === e.subcategoria)) {
-      throw new Error('Selecciona una subcategorÃ­a activa de esa categorÃ­a.');
+      throw new Error('Selecciona una subcategoría activa de esa categoría.');
     }
-    if (!e.vinculado && importeValido(e.importe) === null) throw new Error('Introduce un importe vÃ¡lido (mÃ¡ximo dos decimales).');
+    if (!e.vinculado && importeValido(e.importe) === null) throw new Error('Introduce un importe válido (máximo dos decimales).');
   }
 
   // ============================================================
-  // SECCIÃ“N 8. GUARDADO CON REVISIÃ“N DE VÃNCULOS
+  // SECCIÓN 8. GUARDADO CON REVISIÓN DE VÍNCULOS
   // IMPORTANTE: Supabase JS no proporciona transacciones multi-tabla.
-  // Se guarda primero el oficial y despuÃ©s el manual. Si falla el
+  // Se guarda primero el oficial y después el manual. Si falla el
   // segundo se intenta revertir el primero y se informa del riesgo.
-  // Para atomicidad garantizada harÃ¡ falta una funciÃ³n SQL RPC.
+  // Para atomicidad garantizada hará falta una función SQL RPC.
   // ============================================================
   async function guardarEdicion() {
     if (!editando || bloqueo.current) return;
@@ -245,10 +245,10 @@ export default function DashboardMovimientos() {
       const { data: relacionados, error: errorRelacion } = await supabase.from('gastos_oficiales')
         .select('id,gasto_manual_id,fecha_valor,categoria,subcategoria,descripcion')
         .eq('gasto_manual_id', editando.id);
-      if (errorRelacion || !relacionados) throw new Error('No se ha podido verificar la vinculaciÃ³n.');
-      if (relacionados.length > 1) throw new Error('Hay varios oficiales vinculados. EdiciÃ³n bloqueada por seguridad.');
+      if (errorRelacion || !relacionados) throw new Error('No se ha podido verificar la vinculación.');
+      if (relacionados.length > 1) throw new Error('Hay varios oficiales vinculados. Edición bloqueada por seguridad.');
       const vinculado = relacionados.length === 1;
-      if (vinculado !== editando.vinculado) throw new Error('La vinculaciÃ³n ha cambiado. Recarga la pantalla.');
+      if (vinculado !== editando.vinculado) throw new Error('La vinculación ha cambiado. Recarga la pantalla.');
       if (vinculado && Number(manual.Importe) !== Number(editando.importe)) {
         throw new Error('El importe de un gasto vinculado no puede modificarse.');
       }
@@ -272,9 +272,9 @@ export default function DashboardMovimientos() {
               subcategoria: original.subcategoria, descripcion: original.descripcion })
             .eq('id', original.id).select('id');
           if (errorReversion || revertido?.length !== 1) {
-            throw new Error('Error grave: no se pudo completar ni revertir la actualizaciÃ³n. Revisa ambas tablas en Supabase.');
+            throw new Error('Error grave: no se pudo completar ni revertir la actualización. Revisa ambas tablas en Supabase.');
           }
-          throw new Error('No se guardÃ³ el gasto manual. Se ha revertido el cambio oficial.');
+          throw new Error('No se guardó el gasto manual. Se ha revertido el cambio oficial.');
         }
       } else {
         const { data: actualizado, error: errorGuardado } = await supabase.from('gastos')
@@ -292,20 +292,20 @@ export default function DashboardMovimientos() {
   }
 
   // ============================================================
-  // SECCIÃ“N 9. ELIMINACIÃ“N SOLO DE GASTOS NO VINCULADOS
-  // Se vuelve a consultar la relaciÃ³n justo antes del borrado.
-  // La clave forÃ¡nea de Supabase aÃ±ade una protecciÃ³n adicional.
+  // SECCIÓN 9. ELIMINACIÓN SOLO DE GASTOS NO VINCULADOS
+  // Se vuelve a consultar la relación justo antes del borrado.
+  // La clave foránea de Supabase añade una protección adicional.
   // ============================================================
   async function borrarMovimiento(m: Movimiento) {
     if (bloqueo.current) return;
     if (m.oficiales.length) { setError('No se puede eliminar un gasto vinculado al banco.'); return; }
-    if (!window.confirm('Â¿Seguro que quieres eliminar este movimiento?')) return;
+    if (!window.confirm('¿Seguro que quieres eliminar este movimiento?')) return;
     bloqueo.current = true; setOcupado(true); setError(''); setMensaje('');
     try {
       const { data: relacionados, error: fallo } = await supabase.from('gastos_oficiales')
         .select('id').eq('gasto_manual_id', m.id).limit(1);
-      if (fallo || !relacionados) throw new Error('No se ha podido comprobar la vinculaciÃ³n. No se elimina.');
-      if (relacionados.length) throw new Error('Este gasto ya estÃ¡ vinculado a un oficial y no puede eliminarse.');
+      if (fallo || !relacionados) throw new Error('No se ha podido comprobar la vinculación. No se elimina.');
+      if (relacionados.length) throw new Error('Este gasto ya está vinculado a un oficial y no puede eliminarse.');
       const { data: borrado, error: falloBorrado } = await supabase.from('gastos')
         .delete().eq('id', m.id).select('id');
       if (falloBorrado || borrado?.length !== 1) throw new Error('No se ha podido eliminar el gasto.');
@@ -317,7 +317,7 @@ export default function DashboardMovimientos() {
   }
 
   // ============================================================
-  // SECCIÃ“N 10. INTERFAZ DE FILTROS Y LEYENDA
+  // SECCIÓN 10. INTERFAZ DE FILTROS Y LEYENDA
   // ============================================================
   return (
     <div style={{ maxWidth: 680, margin: '0 auto', width: '100%' }}>
@@ -327,35 +327,35 @@ export default function DashboardMovimientos() {
           <select aria-label="Mes" value={mes} onChange={e => setMes(Number(e.target.value))} style={selectorStyle}>
             {MESES.map((nombre, i) => <option key={nombre} value={i + 1}>{nombre}</option>)}
           </select>
-          <select aria-label="AÃ±o" value={anio} onChange={e => setAnio(Number(e.target.value))} style={selectorStyle}>
+          <select aria-label="Año" value={anio} onChange={e => setAnio(Number(e.target.value))} style={selectorStyle}>
             {anios.map(a => <option key={a} value={a}>{a}</option>)}
           </select>
-          <select aria-label="CategorÃ­a" value={categoria} onChange={e => { setCategoria(e.target.value); setSubcategoria('TODAS'); }} style={selectorStyle}>
-            <option value="TODAS">TODAS las categorÃ­as</option>
+          <select aria-label="Categoría" value={categoria} onChange={e => { setCategoria(e.target.value); setSubcategoria('TODAS'); }} style={selectorStyle}>
+            <option value="TODAS">TODAS las categorías</option>
             {opcionesCategorias.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
-          <select aria-label="SubcategorÃ­a" value={subcategoria} onChange={e => setSubcategoria(e.target.value)} style={selectorStyle}>
-            <option value="TODAS">TODAS las subcategorÃ­as</option>
+          <select aria-label="Subcategoría" value={subcategoria} onChange={e => setSubcategoria(e.target.value)} style={selectorStyle}>
+            <option value="TODAS">TODAS las subcategorías</option>
             {opcionesSubcategorias.map(s => <option key={s} value={s}>{s}</option>)}
           </select>
         </div>
         <select aria-label="Orden" value={orden} onChange={e => setOrden(e.target.value as 'fecha' | 'importe')}
           style={{ ...selectorStyle, width: '100%', marginTop: 8 }}>
-          <option value="fecha">Fecha: mÃ¡s recientes primero</option>
+          <option value="fecha">Fecha: más recientes primero</option>
           <option value="importe">Importe: mayor valor absoluto primero</option>
         </select>
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, marginTop: 10, color: '#475569' }}>
           <span><span style={{ color: '#16a34a' }}>{'\u25CF'}</span> Oficial vinculado</span><span><span style={{ color: '#2563eb' }}>{'\u25CF'}</span> Oficial sin manual</span>
           <span><span style={{ color: '#f59e0b' }}>{'\u25CF'}</span> Sin vincular</span>
         </div>
-        <div style={{ fontSize: 12, marginTop: 5, color: '#64748b' }}>Movimientos: {visibles.length} Â· Oficiales y manuales pendientes</div>
+        <div style={{ fontSize: 12, marginTop: 5, color: '#64748b' }}>Movimientos: {visibles.length} · Oficiales y manuales pendientes</div>
       </section>
       {error && <div role="alert" style={{ color: '#991b1b', background: '#fee2e2', padding: 10, borderRadius: 8, marginBottom: 10 }}>{error}</div>}
       {mensaje && <div role="status" style={{ color: '#166534', background: '#dcfce7', padding: 10, borderRadius: 8, marginBottom: 10 }}>{mensaje}</div>}
       {cargando ? <p>Cargando movimientos...</p> : visibles.length === 0 ? <p>No hay movimientos para estos filtros.</p> : null}
 
       {/* ========================================================
-          SECCIÃ“N 11. TARJETAS DE MOVIMIENTOS COMPACTAS
+          SECCIÓN 11. TARJETAS DE MOVIMIENTOS COMPACTAS
           ======================================================== */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
         {visibles.map(m => (
@@ -366,8 +366,8 @@ export default function DashboardMovimientos() {
                 aria-label={m.origen === 'manual' ? 'Manual pendiente' : m.manualId != null ? 'Oficial vinculado' : 'Oficial sin manual'}
                 style={{ display: 'inline-block', width: 12, height: 12, minWidth: 12, marginTop: 5, borderRadius: '50%', backgroundColor: m.origen === 'manual' ? '#f59e0b' : m.manualId != null ? '#16a34a' : '#2563eb' }} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 700, overflowWrap: 'anywhere' }}>{m.Categoria || 'Sin categorÃ­a'}</div>
-                <div style={{ fontSize: 14, color: '#475569', overflowWrap: 'anywhere' }}>{m.Subcategoria || 'Sin subcategorÃ­a'}</div>
+                <div style={{ fontSize: 14, fontWeight: 700, overflowWrap: 'anywhere' }}>{m.Categoria || 'Sin categoría'}</div>
+                <div style={{ fontSize: 14, color: '#475569', overflowWrap: 'anywhere' }}>{m.Subcategoria || 'Sin subcategoría'}</div>
               </div>
               <strong style={{ fontSize: 17, whiteSpace: 'nowrap', color: Number(m.Importe ?? 0) >= 0 ? '#15803d' : '#b91c1c' }}>
                 {euros(m.Importe)}
@@ -385,7 +385,7 @@ export default function DashboardMovimientos() {
       </div>
 
       {/* ========================================================
-          SECCIÃ“N 12. VENTANA MODAL DE EDICIÃ“N
+          SECCIÓN 12. VENTANA MODAL DE EDICIÓN
           ======================================================== */}
       {editando && <div role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,.55)',
         display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 12 }}>
@@ -404,22 +404,22 @@ export default function DashboardMovimientos() {
               onChange={e => setEditando({ ...editando, importe: e.target.value })}
               disabled={ocupado || editando.vinculado} style={{ ...selectorStyle, background: editando.vinculado ? '#e2e8f0' : '#f8fafc' }} />
           </label>
-          <label style={etiquetaStyle}>CategorÃ­a
+          <label style={etiquetaStyle}>Categoría
             <select value={editando.categoria} onChange={e => setEditando({ ...editando, categoria: e.target.value, subcategoria: '' })}
               disabled={ocupado} style={selectorStyle}>
-              <option value="">Seleccionar categorÃ­a</option>
+              <option value="">Seleccionar categoría</option>
               {categoriasBD.map(c => <option key={c.categoria} value={c.categoria}>{c.categoria}</option>)}
             </select>
           </label>
-          <label style={etiquetaStyle}>SubcategorÃ­a
+          <label style={etiquetaStyle}>Subcategoría
             <select value={editando.subcategoria} onChange={e => setEditando({ ...editando, subcategoria: e.target.value })}
               disabled={ocupado} style={selectorStyle}>
-              <option value="">Seleccionar subcategorÃ­a</option>
+              <option value="">Seleccionar subcategoría</option>
               {subcategoriasBD.filter(s => s.categoria === editando.categoria).map(s =>
                 <option key={`${s.categoria}-${s.subcategoria}`} value={s.subcategoria}>{s.subcategoria}</option>)}
             </select>
           </label>
-          <label style={etiquetaStyle}>DescripciÃ³n
+          <label style={etiquetaStyle}>Descripción
             <textarea rows={3} value={editando.descripcion} onChange={e => setEditando({ ...editando, descripcion: e.target.value })}
               disabled={ocupado} style={{ ...selectorStyle, resize: 'vertical' }} />
           </label>
@@ -435,7 +435,7 @@ export default function DashboardMovimientos() {
 }
 
 // ============================================================
-// SECCIÃ“N 13. ESTILOS REUTILIZABLES
+// SECCIÓN 13. ESTILOS REUTILIZABLES
 // ============================================================
 const selectorStyle = {
   display: 'block', width: '100%', boxSizing: 'border-box', minWidth: 0,
